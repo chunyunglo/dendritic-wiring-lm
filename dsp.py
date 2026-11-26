@@ -23,8 +23,8 @@ STOI = {c: i for i, c in enumerate(VOCAB)}
 def load(path):
     if path.endswith("enwik8.txt"):   # standard byte-level split: 90M train / 5M valid / 5M test
         import numpy as np
-        b = torch.from_numpy(np.fromfile("data/enwik8_dl/enwik8", dtype=np.uint8).copy())
-        return b[:90_000_000], b[90_000_000:95_000_000]
+        mm = np.memmap("data/enwik8_dl/enwik8", dtype=np.uint8, mode="r")
+        return torch.from_numpy(np.array(mm[:90_000_000])), torch.from_numpy(np.array(mm[90_000_000:95_000_000]))
     s = open(path).read()
     t = torch.tensor([STOI.get(c, 0) for c in s], dtype=torch.long)
     n = int(0.9 * len(t))
@@ -186,16 +186,26 @@ class MaskedFFN(nn.Module):
 
 
 # ---------------------------------------------------------------- transformer
+class SDPAttn(nn.Module):
+    """Causal self-attention via fused scaled_dot_product_attention (faster on MPS)."""
+    def __init__(s, d, nh): super().__init__(); s.nh = nh; s.qkv = nn.Linear(d, 3 * d); s.o = nn.Linear(d, d)
+    def forward(s, h):
+        B, T, D = h.shape; q, k, v = s.qkv(h).view(B, T, 3, s.nh, D // s.nh).permute(2, 0, 3, 1, 4)
+        return s.o(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, D))
+
+
 class Block(nn.Module):
-    def __init__(s, d, nh, ffn):
-        super().__init__(); s.ln1, s.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
-        s.attn = nn.MultiheadAttention(d, nh, batch_first=True); s.ffn = ffn
+    def __init__(s, d, nh, ffn, attn="mha"):
+        super().__init__(); s.ln1, s.ln2 = nn.LayerNorm(d), nn.LayerNorm(d); s.kind = attn
+        s.attn = SDPAttn(d, nh) if attn == "sdpa" else nn.MultiheadAttention(d, nh, batch_first=True); s.ffn = ffn
     def forward(s, x, mask):
-        h = s.ln1(x); x = x + s.attn(h, h, h, attn_mask=mask, need_weights=False)[0]
+        h = s.ln1(x)
+        x = x + (s.attn(h) if s.kind == "sdpa" else s.attn(h, h, h, attn_mask=mask, need_weights=False)[0])
         return x + s.ffn(s.ln2(x))
 
 
 class LM(nn.Module):
+    amp = None
     def __init__(s, cfg):
         super().__init__(); d = cfg["d"]; s.ctx = cfg["ctx"]
         V = cfg.get("V", len(VOCAB)); s.tok = nn.Embedding(V, d); s.pos = nn.Embedding(cfg["ctx"], d)
@@ -206,7 +216,7 @@ class LM(nn.Module):
                 return MaskedFFN(d, cfg["H"], cfg["k"], cfg["ffn"], seed=cfg["seed"] * 100 + l)
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l)
-        s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l)) for l in range(cfg["L"])])
+        s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
         s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, V)
         s.register_buffer("mask", torch.triu(torch.ones(s.ctx, s.ctx, dtype=torch.bool), 1))
     def forward(s, x):
@@ -217,10 +227,15 @@ class LM(nn.Module):
     def masked(s): return [b.ffn for b in s.blocks if isinstance(b.ffn, MaskedFFN)]
 
 
+def AMP(kind):
+    """bf16 autocast on MPS when cfg['amp']=='bf16'; no-op otherwise."""
+    return torch.autocast("mps", dtype=torch.bfloat16, enabled=kind == "bf16")
+
+
 def batch(data, bs, ctx, dev, g):
     ix = torch.randint(0, len(data) - ctx - 1, (bs,), generator=g)
-    x = torch.stack([data[i:i + ctx] for i in ix]); y = torch.stack([data[i + 1:i + ctx + 1] for i in ix])
-    return x.long().to(dev), y.long().to(dev)
+    w = data[ix[:, None] + torch.arange(ctx + 1)].long()      # vectorised gather
+    return w[:, :-1].to(dev), w[:, 1:].to(dev)
 
 
 @torch.no_grad()
@@ -228,7 +243,8 @@ def evaluate(model, data, ctx, dev, n=40, bs=64):
     model.eval(); g = torch.Generator().manual_seed(1234); tot = 0
     for _ in range(n):
         x, y = batch(data, bs, ctx, dev, g)
-        tot += F.cross_entropy(model(x).flatten(0, 1), y.flatten()).item()
+        with AMP(model.amp): out = model(x)
+        tot += F.cross_entropy(out.flatten(0, 1).float(), y.flatten()).item()
     model.train(); return tot / n / math.log(2)   # bits per char
 
 
@@ -237,7 +253,7 @@ def run(cfg):
     torch.manual_seed(cfg["seed"])
     phases = cfg["phases"]  # list of (corpus, steps)
     corpora = {c: load(f"data/{c}.txt") for c in {p[0] for p in phases} | set(cfg.get("eval_on", []))}
-    model = LM(cfg).to(dev)
+    model = LM(cfg).to(dev); model.amp = cfg.get("amp", None)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=cfg["lr"], weight_decay=0.01)
     g = torch.Generator().manual_seed(cfg["seed"])
     log = {"cfg": cfg, "curve": [], "swap": []}
@@ -251,7 +267,8 @@ def run(cfg):
             lr = cfg["lr"] * min(1, (step + 1) / 200) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * step / total))) if cfg.get("cosine", True) else cfg["lr"] * min(1, (step + 1) / 200)
             for pg in opt.param_groups: pg["lr"] = lr
             x, y = batch(tr, cfg["bs"], cfg["ctx"], dev, g)
-            loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())
+            with AMP(model.amp): out = model(x)
+            loss = F.cross_entropy(out.flatten(0, 1).float(), y.flatten())
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step()
             for f in model.dendritic() + model.masked(): f.accumulate(cfg["beta"])
             stopT = cfg.get("dst_stop", 0.75) * total
