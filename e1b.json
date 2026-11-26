@@ -1,0 +1,1 @@
+[{"name": "e1b_sq_R50_s0", "R": 50}, {"name": "e1b_sq_R50_b99_s0", "R": 50, "beta": 0.99}, {"name": "e1b_sq_R10_m2_s0", "R": 10, "margin": 2.0}, {"name": "e1b_sq_R50_b99_stop_s0", "R": 50, "beta": 0.99, "rw_stop": 0.5}, {"name": "e1b_lin_R50_b99_s0", "R": 50, "beta": 0.99, "branch": "linear"}, {"name": "e1b_sq_R200_b99_s0", "R": 200, "beta": 0.99}]
