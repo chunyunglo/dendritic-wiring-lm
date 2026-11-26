@@ -21,6 +21,10 @@ STOI = {c: i for i, c in enumerate(VOCAB)}
 
 
 def load(path):
+    if path.endswith("enwik8.txt"):   # standard byte-level split: 90M train / 5M valid / 5M test
+        import numpy as np
+        b = torch.from_numpy(np.fromfile("data/enwik8_dl/enwik8", dtype=np.uint8).copy())
+        return b[:90_000_000], b[90_000_000:95_000_000]
     s = open(path).read()
     t = torch.tensor([STOI.get(c, 0) for c in s], dtype=torch.long)
     n = int(0.9 * len(t))
@@ -117,6 +121,70 @@ class DendriticFFN(nn.Module):
         return swap.float().mean().item()
 
 
+class MaskedFFN(nn.Module):
+    """External sparse-training baselines on the same budget as DendriticFFN(m=1):
+    H neurons, fan-in k (constant per neuron), squared soma, 1/sqrt(k) scaling.
+      mode='static'   : fixed random mask, real weights            (= sparse fixed, real w)
+      mode='set'      : SET (Mocanu 2018)  drop smallest |w|, regrow at random
+      mode='rigl'     : RigL (Evci 2020)   drop smallest |w|, regrow at largest |dense grad|
+      mode='edgepopup': edge-popup / supermask (Ramanujan 2020): weights frozen random ±1,
+                        learn a score per edge, keep top-k per neuron (straight-through)."""
+    def __init__(s, d, H, k, mode, seed=0):
+        super().__init__(); s.d, s.H, s.k, s.mode = d, H, k, mode
+        g = torch.Generator().manual_seed(seed)
+        sgn = torch.randint(0, 2, (d, H), generator=g).float() * 2 - 1
+        M = torch.zeros(d, H)
+        for j in range(H): M[torch.randperm(d, generator=g)[:k], j] = 1
+        s.register_buffer("M", M)
+        if mode == "edgepopup":
+            s.register_buffer("Wf", sgn)
+            s.score = nn.Parameter(torch.empty(d, H).uniform_(-1, 1, generator=g) * d ** -0.5)
+        else:
+            s.w = nn.Parameter(sgn * M)
+        s.gain = nn.Parameter(torch.ones(H) * 0.5); s.bias = nn.Parameter(torch.zeros(H)); s.down = nn.Linear(H, d)
+        s.Weff = None
+
+    def eff(s):
+        if s.mode == "edgepopup":
+            thr = s.score.topk(s.k, dim=0).values[-1:]                             # per-neuron k-th largest
+            hard = (s.score >= thr).float()
+            m = hard + s.score - s.score.detach()                                  # straight-through
+            return s.Wf * m
+        return s.w * s.M
+
+    def forward(s, x):
+        W = s.eff()
+        if s.training and s.mode == "rigl": W.retain_grad(); s.Weff = W
+        z = (x @ W) / math.sqrt(s.k)
+        return s.down(F.gelu(s.gain * (z * z - 1.0) + s.bias))
+
+    def n_first_layer(s): return s.H * s.k
+
+    @torch.no_grad()
+    def accumulate(s, beta):
+        if s.mode == "rigl" and s.Weff is not None and s.Weff.grad is not None:
+            s.gdense = s.Weff.grad.clone()
+        s.Weff = None
+
+    @torch.no_grad()
+    def rewire(s, frac):
+        """Per-neuron drop/grow of n = frac*k connections (fan-in stays k)."""
+        if s.mode not in ("set", "rigl"): return 0.0
+        n = max(1, int(round(frac * s.k)))
+        a = torch.where(s.M.bool(), s.w.abs(), torch.full_like(s.w, float("inf")))
+        drop = a.topk(n, dim=0, largest=False).indices                             # (n,H) smallest |w|
+        if s.mode == "rigl":
+            sc = getattr(s, "gdense", torch.rand_like(s.w)).abs()
+        else:
+            sc = torch.rand_like(s.w)
+        sc = torch.where(s.M.bool(), torch.full_like(sc, -1.0), sc)                # only inactive edges
+        grow = sc.topk(n, dim=0).indices
+        cols = torch.arange(s.H, device=s.M.device).expand(n, -1)
+        s.M[drop, cols] = 0; s.w[drop, cols] = 0
+        s.M[grow, cols] = 1; s.w[grow, cols] = 0                                   # new edges start at 0
+        return n / s.k
+
+
 # ---------------------------------------------------------------- transformer
 class Block(nn.Module):
     def __init__(s, d, nh, ffn):
@@ -130,26 +198,29 @@ class Block(nn.Module):
 class LM(nn.Module):
     def __init__(s, cfg):
         super().__init__(); d = cfg["d"]; s.ctx = cfg["ctx"]
-        s.tok = nn.Embedding(len(VOCAB), d); s.pos = nn.Embedding(cfg["ctx"], d)
+        V = cfg.get("V", len(VOCAB)); s.tok = nn.Embedding(V, d); s.pos = nn.Embedding(cfg["ctx"], d)
         def mk(l):
             if cfg["ffn"] == "dense": return DenseFFN(d, cfg["H"])
             if cfg["ffn"] == "dense_sq": return DenseSqFFN(d, cfg["H"])
+            if cfg["ffn"] in ("static", "set", "rigl", "edgepopup"):
+                return MaskedFFN(d, cfg["H"], cfg["k"], cfg["ffn"], seed=cfg["seed"] * 100 + l)
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l)
         s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l)) for l in range(cfg["L"])])
-        s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, len(VOCAB))
+        s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, V)
         s.register_buffer("mask", torch.triu(torch.ones(s.ctx, s.ctx, dtype=torch.bool), 1))
     def forward(s, x):
         T = x.shape[1]; h = s.tok(x) + s.pos(torch.arange(T, device=x.device))
         for b in s.blocks: h = b(h, s.mask[:T, :T])
         return s.head(s.lnf(h))
     def dendritic(s): return [b.ffn for b in s.blocks if isinstance(b.ffn, DendriticFFN) and not b.ffn.learn_w]
+    def masked(s): return [b.ffn for b in s.blocks if isinstance(b.ffn, MaskedFFN)]
 
 
 def batch(data, bs, ctx, dev, g):
     ix = torch.randint(0, len(data) - ctx - 1, (bs,), generator=g)
     x = torch.stack([data[i:i + ctx] for i in ix]); y = torch.stack([data[i + 1:i + ctx + 1] for i in ix])
-    return x.to(dev), y.to(dev)
+    return x.long().to(dev), y.long().to(dev)
 
 
 @torch.no_grad()
@@ -182,7 +253,12 @@ def run(cfg):
             x, y = batch(tr, cfg["bs"], cfg["ctx"], dev, g)
             loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step()
-            for f in model.dendritic(): f.accumulate(cfg["beta"])
+            for f in model.dendritic() + model.masked(): f.accumulate(cfg["beta"])
+            stopT = cfg.get("dst_stop", 0.75) * total
+            if model.masked() and step % cfg.get("dT", 100) == 0 and 0 < step < stopT:
+                frac = cfg.get("alpha", 0.3) * 0.5 * (1 + math.cos(math.pi * step / stopT))   # RigL cosine drop fraction
+                rates = [f.rewire(frac) for f in model.masked()]
+                log["swap"].append((step, sum(rates) / len(rates)))
             if cfg["rewire"] and step % cfg["R"] == 0 and step > 0 and step < cfg.get("rw_stop", 1.0) * total:
                 rates = [f.rewire(cfg["nR"], cfg.get("consolidate", 0.0), cfg.get("margin", 0.0)) for f in model.dendritic()]
                 if rates: log["swap"].append((step, sum(rates) / len(rates)))
