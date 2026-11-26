@@ -181,6 +181,7 @@ def run(cfg):
                 log["curve"].append({"step": step, "phase": corpus, "train_bpc": loss.item() / math.log(2), **ev})
                 print(cfg["name"], step, {k: round(v, 3) for k, v in ev.items()}, f"{time.time()-t0:.0f}s", flush=True)
     log["time"] = time.time() - t0
+    if cfg.get("save_model"): torch.save(model.state_dict(), f"results/{cfg['name']}_model.pt")
     if model.dendritic():
         f = model.dendritic()[0]
         # structure statistics: input multiplicity & how many distinct inputs a branch uses
