@@ -1,0 +1,10 @@
+done e5_densesq128_s0
+done e5_densesq256_s0
+done e5_m1_learnw_s0
+done e5_lin_m1_rw_s0
+done e5_densesq128_s1
+done e5_densesq256_s1
+done e5_m1_learnw_s1
+done e5_lin_m1_rw_s1
+done e4_m1_rw_s2
+done e4_m1_static_s2

@@ -35,6 +35,16 @@ class DenseFFN(nn.Module):
     def n_first_layer(s): return s.up.weight.numel()
 
 
+class DenseSqFFN(nn.Module):
+    """Control: all-to-all real weights with the SAME squared-branch soma (= dendritic m=1, k=d, learned w)."""
+    def __init__(s, d, H):
+        super().__init__(); s.up = nn.Linear(d, H, bias=False); nn.init.normal_(s.up.weight, std=d ** -0.5)
+        s.gain = nn.Parameter(torch.ones(H) * 0.5); s.bias = nn.Parameter(torch.zeros(H)); s.down = nn.Linear(H, d)
+    def forward(s, x):
+        z = s.up(x); return s.down(F.gelu(s.gain * (z * z - 1.0) + s.bias))
+    def n_first_layer(s): return s.up.weight.numel()
+
+
 class DendriticFFN(nn.Module):
     """H neurons x m branches x k binary synapses, then dense down-projection."""
     def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0):
@@ -123,6 +133,7 @@ class LM(nn.Module):
         s.tok = nn.Embedding(len(VOCAB), d); s.pos = nn.Embedding(cfg["ctx"], d)
         def mk(l):
             if cfg["ffn"] == "dense": return DenseFFN(d, cfg["H"])
+            if cfg["ffn"] == "dense_sq": return DenseSqFFN(d, cfg["H"])
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l)
         s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l)) for l in range(cfg["L"])])
