@@ -123,6 +123,12 @@ We define branch alignment a_j = s_jᵀ C s_j / k, where C is the correlation ma
 
 Fast rewiring *hurts*, because the down-projection cannot track the changing features. The best schedule is plastic early and frozen late, like a developmental critical period.
 
+**Should the rewiring budget scale with branch length?** With one swap per neuron every 50 steps for half of training, a neuron can replace up to 62% of its synapses at S (k=64) but only 31% at M (k=128). This could explain the small M gap to RigL. Halving the interval at M equalises the budget:
+
+{rate_table}
+
+Scaling the budget with k helps slightly (Welch p={rate_p} vs the default, not significant) and narrows the gap to RigL to {rate_gap} bits/byte. Rewiring faster still hurts again (every 12 steps). The optimum is an inverted U, consistent with the critical-period result, and the rewiring budget is not the main bottleneck at this scale. *This is a post-hoc tuning of our method only*, so the default (R=50) numbers are the ones used in §5.2; a fair comparison would tune RigL's update interval too. Almost every tagged synapse found a better candidate (swap acceptance ≥98% in all rewiring runs, 100% at M), so a stricter acceptance margin is a natural next ablation.
+
 ### 5.6 Negative and confounding results
 
 - **Squared activation confound.** A squared soma alone helps a dense FFN (GELU 2.143 → squared 2.107), consistent with Primer. All headline comparisons therefore use the *squared* dense layer as reference.

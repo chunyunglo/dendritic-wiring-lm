@@ -88,6 +88,16 @@ V["seed_note_zh"] = ("二值換線對 RigL 的 Welch t 檢定（各 n=" + f"{nS}
                      + ("兩者的差異在 p<0.05 下都不顯著。" if min(T[z][2] for z in "SM") >= 0.05 else
                         "至少一個差異在 p<0.05 下顯著（t 為正代表 RigL 較好）。"))
 
+R25, R50, R12 = stat("e9_M_ours_R25", "enwik8"), stat("e7_M_ours", "enwik8"), stat("e9_M_ours_R12", "enwik8")
+tr = welch(vals("e9_M_ours_R25", "enwik8"), vals("e7_M_ours", "enwik8"))
+V["rate_table_en"] = ("| Rewiring interval at M (k=128) | max. fraction of a neuron's synapses replaced | bits/byte |\n|---|---|---|\n"
+    f"| every 50 steps (default) | 31% | {fmt(R50)} |\n| **every 25 steps (scaled with k, = S budget)** | 62% | {fmt(R25)} |\n"
+    f"| every 12 steps | 130% | {fmt(R12)} |")
+V["rate_table_zh"] = ("| M 尺寸（k=128）的換線間隔 | 神經元突觸最多可被替換的比例 | bits/byte |\n|---|---|---|\n"
+    f"| 每 50 步（預設） | 31% | {fmt(R50)} |\n| **每 25 步（依 k 等比，和 S 相同預算）** | 62% | {fmt(R25)} |\n"
+    f"| 每 12 步 | 130% | {fmt(R12)} |")
+V["rate_p"] = f"{tr[2]:.2f}"; V["rate_gap"] = f"{R25[0]-E[('M','rigl')][0]:.3f}"
+
 ep_wins = sum([P["ours"][0] < P["ep"][0]] + [E[(z, "ours")][0] < E[(z, "edgepopup")][0] for z in "SM"])
 V["ep_phrase_en"] = f"beats the weight-free supermask baseline (edge-popup) in {ep_wins} of 3 settings"
 V["ep_phrase_zh"] = f"並在 3 個設定中有 {ep_wins} 個勝過同樣不學權重的 supermask 基線（edge-popup）"
@@ -140,7 +150,7 @@ for tmpl, out, lang in [("docs/README.en.tmpl.md", "README.md", "en"), ("docs/RE
     s = open(tmpl).read()
     def sub(mo):
         k = mo.group(1)
-        if k in ("prose_table", "enwik_table", "mech_table"): return V[f"{k}_{lang}"]
+        if k in ("prose_table", "enwik_table", "mech_table", "rate_table"): return V[f"{k}_{lang}"]
         return V.get(k, mo.group(0))
     s = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", sub, s)
     left = [k for k in re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", s) if k in V or k.endswith("_table")]
