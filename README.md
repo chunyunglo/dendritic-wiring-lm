@@ -4,13 +4,13 @@
 
 *Technical report · 2026-11-27 · Chun-Yung Yong Lo*
 
-> **TL;DR.** We replace the first layer of every Transformer FFN with neurons that have nonlinear dendrites and **binary ±1 synapses with no trainable weight**; the layer learns only by *rewiring* (which input each synapse connects to), following the structural-plasticity rule of Roy & Basu (2015). At equal synapse count and fan-in, this matches dynamic-sparse-training baselines that store a 32-bit weight per synapse (RigL, SET), beats the weight-free supermask baseline (edge-popup) in 3 of 3 settings, and stays within 0.004 bits/byte of RigL on enwik8 at the larger scale. We also find that the paper's capacity-based rule for choosing the number of dendrites is *reversed* for language modelling, and explain why with a branch-alignment analysis.
+> **TL;DR.** We replace the first layer of every Transformer FFN with neurons that have nonlinear dendrites and **binary ±1 synapses with no trainable weight**; the layer learns only by *rewiring* (which input each synapse connects to), following the structural-plasticity rule of Roy & Basu (2015). At equal synapse count and fan-in, this matches dynamic-sparse-training baselines that store a 32-bit weight per synapse (RigL, SET), beats the weight-free supermask baseline (edge-popup) in 3 of 3 settings, and stays within 0.008 bits/byte of RigL on enwik8 at the larger scale. We also find that the paper's capacity-based rule for choosing the number of dendrites is *reversed* for language modelling, and explain why with a branch-alignment analysis.
 
 ---
 
 ## Abstract
 
-Weight learning on a dense graph is the only form of learning in standard language models. Biological neurons additionally learn by **structural plasticity**, forming and eliminating synapses, and they process inputs through **nonlinear dendritic branches**. Roy & Basu (2015) turned both ideas into a hardware-friendly online rule (STDP-NRW) for spiking networks with binary synapses. We port this rule to the feed-forward layers of a character/byte-level Transformer (*DSP-FFN*): each neuron has *m* branches of *k* binary ±1 synapses with a squared branch nonlinearity, and learning in that layer happens only by swapping the least useful synapse of a neuron for the best of *n_R* random silent candidates, scored by a first-order estimate of the loss change. On a 1M-character prose corpus (3 seeds) DSP-FFN reaches 2.115 bits/char, compared with 2.115 for RigL, 2.114 for SET, 2.125 for edge-popup and 2.107 for dense real weights, all with the same nonlinearity and 32k first-layer synapses. On enwik8 it reaches 2.286 (2-layer) and 1.900 (4-layer) bits/byte, compared with 2.281/1.896 for RigL and 2.300/1.922 for a dense layer with the same synapse budget. A first-layer synapse costs log₂d + 1 bits and the layer needs no multiplications. Contrary to the capacity criterion B_N(m) used to choose *m* in the original work (optimum m=16), LM loss improves monotonically as branches become fewer and longer; rewiring measurably clusters sign-aligned, co-active inputs onto the same branch, and this clustering is bounded by (k−1)·ρ̄. Rewiring works best as a *critical period* (plastic early, frozen late). It does not reduce catastrophic forgetting (negative result).
+Weight learning on a dense graph is the only form of learning in standard language models. Biological neurons additionally learn by **structural plasticity**, forming and eliminating synapses, and they process inputs through **nonlinear dendritic branches**. Roy & Basu (2015) turned both ideas into a hardware-friendly online rule (STDP-NRW) for spiking networks with binary synapses. We port this rule to the feed-forward layers of a character/byte-level Transformer (*DSP-FFN*): each neuron has *m* branches of *k* binary ±1 synapses with a squared branch nonlinearity, and learning in that layer happens only by swapping the least useful synapse of a neuron for the best of *n_R* random silent candidates, scored by a first-order estimate of the loss change. On a 1M-character prose corpus (3 seeds) DSP-FFN reaches 2.115 bits/char, compared with 2.115 for RigL, 2.114 for SET, 2.125 for edge-popup and 2.109 for dense real weights, all with the same nonlinearity and 32k first-layer synapses. On enwik8 it reaches 2.291 (2-layer) and 1.906 (4-layer) bits/byte, compared with 2.291/1.898 for RigL and 2.295/1.923 for a dense layer with the same synapse budget. A first-layer synapse costs log₂d + 1 bits and the layer needs no multiplications. Contrary to the capacity criterion B_N(m) used to choose *m* in the original work (optimum m=16), LM loss improves monotonically as branches become fewer and longer; rewiring measurably clusters sign-aligned, co-active inputs onto the same branch, and this clustering is bounded by (k−1)·ρ̄. Rewiring works best as a *critical period* (plastic early, frozen late). It does not reduce catastrophic forgetting (negative result).
 
 ## 1. Introduction
 
@@ -64,7 +64,7 @@ $$\Delta L_{\text{remove }p}= +s_p\,G[i_p,j]\;\Rightarrow\;f_p=-s_p\,G[i_p,j],\q
 | Data | docstrings of the CPython stdlib, 1.07M chars, 90/10 split | standard 90M/5M/5M byte split, vocab 256 |
 | Model | 2 layers, d=128, 4 heads, ctx 64 | S: 2 layers, d=128, 4 heads · M: 4 layers, d=256, 8 heads; ctx 128 |
 | Training | 2000 steps, batch 64 | 4000 steps, batch 64 |
-| Seeds | 3 (2 for some ablations) | S: 2 · M: 1 |
+| Seeds | 3 (2 for some ablations) | 3 |
 
 Common settings: AdamW (lr 3e-3, wd 0.01), 200-step warm-up, cosine decay to 10%. Metric: validation bits per char/byte on 40 fixed batches. Hardware: one Apple M3 (MacBook Air, MPS). The enwik8 runs use fused attention, bf16 autocast and (for some runs) `torch.compile`; we checked that these leave the fitness gradients unchanged.
 
@@ -78,7 +78,7 @@ Common settings: AdamW (lr 3e-3, wd 0.01), 200-step warm-up, cosine decay to 10%
 
 | First FFN layer | Stored per synapse | Trainable | bits/char |
 |---|---|---|---|
-| Dense, all-to-all | 32-bit weight | 232,544 | 2.107 ± 0.006 (n=2) |
+| Dense, all-to-all | 32-bit weight | 232,544 | 2.109 ± 0.006 |
 | SET (Mocanu 2018) | index + 32-bit weight | 265,824 | 2.114 ± 0.008 |
 | RigL (Evci 2020) | index + 32-bit weight | 265,824 | 2.115 ± 0.005 |
 | Sparse fixed, real weights | index + 32-bit weight | 265,824 | 2.122 ± 0.008 |
@@ -92,14 +92,14 @@ Binary rewiring **ties RigL and SET**, which store a 32-bit weight on every conn
 
 | Method | S (2L, d=128) bits/byte | M (4L, d=256) bits/byte |
 |---|---|---|
-| Dense, all-to-all (real w) | 2.300 ± 0.002 (n=2) | 1.922 (n=1) |
-| Sparse fixed (real w) | 2.313 ± 0.011 (n=2) | – |
-| RigL (real w) | **2.281 ± 0.017 (n=2)** | **1.896 (n=1)** |
-| Edge-popup (scores) | 2.341 ± 0.001 (n=2) | 1.906 (n=1) |
-| Binary ±1, fixed | 2.330 ± 0.009 (n=2) | – |
-| **Binary ±1, rewired (ours)** | 2.286 ± 0.004 (n=2) | 1.900 (n=1) |
+| Dense, all-to-all (real w) | 2.295 ± 0.010 | 1.923 ± 0.006 |
+| Sparse fixed (real w) | 2.316 ± 0.010 | – |
+| RigL (real w) | 2.291 ± 0.021 | **1.898 ± 0.010** |
+| Edge-popup (scores) | 2.340 ± 0.002 | 1.918 ± 0.015 |
+| Binary ±1, fixed | 2.334 ± 0.010 | – |
+| **Binary ±1, rewired (ours)** | **2.291 ± 0.008** | 1.906 ± 0.005 |
 
-At S, binary rewiring (2.286) is behind only RigL (2.281, 0.005 better), and ahead of the dense layer, sparse-fixed, edge-popup, binary-fixed. At M, binary rewiring (1.900) is behind only RigL (1.896, 0.004 better), and ahead of the dense layer, edge-popup. At both scales, rewiring improves on the same layer with fixed random wiring (2.330 at S; binary-fixed was not run at M). The M results come from a single seed, so differences below about 0.01 bits/byte should not be over-interpreted.
+At S, binary rewiring (2.291) is tied with RigL for the best result, ahead of the dense layer, sparse-fixed, edge-popup, binary-fixed. At M, binary rewiring (1.906) is behind only RigL (1.898, 0.008 better), and ahead of the dense layer, edge-popup. At both scales, rewiring improves on the same layer with fixed random wiring (2.334 at S; binary-fixed was not run at M). Welch t-tests of binary rewiring against RigL (n=3 seeds each): S: t=-0.05, p=0.96; M: t=1.30, p=0.28. Neither difference is significant at p<0.05.
 
 ### 5.3 The capacity rule for dendrite count is reversed
 
@@ -150,12 +150,12 @@ Fast rewiring *hurts*, because the down-projection cannot track the changing fea
 
 **Limitations.**
 1. **Scale.** The largest model has about 1.75M parameters and was trained for 4000 steps on one laptop GPU. Our bits/byte numbers are far from the enwik8 state of the art. These are controlled comparisons, not competitive models.
-2. **Statistics.** 3 seeds on prose and 1–2 seeds on enwik8. The enwik8 differences between the top methods (≤0.01) are within plausible seed noise.
+2. **Statistics.** 3 seeds per setting. Differences between the top methods (≤0.01) are of the same order as the seed-to-seed spread; ≥5 seeds and confidence intervals are needed before claiming a ranking among them.
 3. **Baselines.** Not yet compared: CHT/CHTss, ternary/binary-weight networks, and a dense layer with matched *parameters* rather than matched synapses.
 4. **Only the first FFN layer** is binary. Attention and down-projections remain dense and real-valued.
 5. Speed/energy gains are argued from operation counts, not measured on hardware.
 
-**Next steps.** ≥5 seeds; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
+**Next steps.** ≥5 seeds with confidence intervals; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
 
 ## 7. Reproducibility
 

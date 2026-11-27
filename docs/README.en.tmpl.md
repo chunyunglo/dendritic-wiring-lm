@@ -64,7 +64,7 @@ $$\Delta L_{\text{remove }p}= +s_p\,G[i_p,j]\;\Rightarrow\;f_p=-s_p\,G[i_p,j],\q
 | Data | docstrings of the CPython stdlib, 1.07M chars, 90/10 split | standard 90M/5M/5M byte split, vocab 256 |
 | Model | 2 layers, d=128, 4 heads, ctx 64 | S: 2 layers, d=128, 4 heads · M: 4 layers, d=256, 8 heads; ctx 128 |
 | Training | 2000 steps, batch 64 | 4000 steps, batch 64 |
-| Seeds | 3 (2 for some ablations) | S: 2 · M: 1 |
+| Seeds | 3 (2 for some ablations) | 3 |
 
 Common settings: AdamW (lr 3e-3, wd 0.01), 200-step warm-up, cosine decay to 10%. Metric: validation bits per char/byte on 40 fixed batches. Hardware: one Apple M3 (MacBook Air, MPS). The enwik8 runs use fused attention, bf16 autocast and (for some runs) `torch.compile`; we checked that these leave the fitness gradients unchanged.
 
@@ -88,7 +88,7 @@ Binary rewiring **ties RigL and SET**, which store a 32-bit weight on every conn
 |---|---|---|
 {enwik_table}
 
-{S_claim_en} {M_claim_en} At both scales, rewiring improves on the same layer with fixed random wiring ({S_binfix} at S; binary-fixed was not run at M). The M results come from a single seed, so differences below about 0.01 bits/byte should not be over-interpreted.
+{S_claim_en} {M_claim_en} At both scales, rewiring improves on the same layer with fixed random wiring ({S_binfix} at S; binary-fixed was not run at M). {seed_note_en}
 
 ### 5.3 The capacity rule for dendrite count is reversed
 
@@ -134,12 +134,12 @@ Fast rewiring *hurts*, because the down-projection cannot track the changing fea
 
 **Limitations.**
 1. **Scale.** The largest model has about 1.75M parameters and was trained for 4000 steps on one laptop GPU. Our bits/byte numbers are far from the enwik8 state of the art. These are controlled comparisons, not competitive models.
-2. **Statistics.** 3 seeds on prose and 1–2 seeds on enwik8. The enwik8 differences between the top methods (≤0.01) are within plausible seed noise.
+2. **Statistics.** 3 seeds per setting. Differences between the top methods (≤0.01) are of the same order as the seed-to-seed spread; ≥5 seeds and confidence intervals are needed before claiming a ranking among them.
 3. **Baselines.** Not yet compared: CHT/CHTss, ternary/binary-weight networks, and a dense layer with matched *parameters* rather than matched synapses.
 4. **Only the first FFN layer** is binary. Attention and down-projections remain dense and real-valued.
 5. Speed/energy gains are argued from operation counts, not measured on hardware.
 
-**Next steps.** ≥5 seeds; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
+**Next steps.** ≥5 seeds with confidence intervals; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
 
 ## 7. Reproducibility
 

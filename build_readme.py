@@ -11,6 +11,23 @@ def stat(prefix, key):
     return (st.mean(v), st.stdev(v) if len(v) > 1 else None, len(v)) if v else None
 
 
+def welch(a, b):
+    """Two-sided Welch t-test (no scipy): returns t, df, p. p via numerical integration of the t density."""
+    import math
+    ma, mb = st.mean(a), st.mean(b); va, vb = st.variance(a) / len(a), st.variance(b) / len(b)
+    t = (ma - mb) / math.sqrt(va + vb)
+    df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
+    c = math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2)) / math.sqrt(df * math.pi)
+    f = lambda x: c * (1 + x * x / df) ** (-(df + 1) / 2)
+    n, hi = 20000, abs(t); h = hi / n                     # P(|T|>|t|) = 1 - 2*int_0^|t| f
+    area = h / 3 * (f(0) + f(hi) + sum((4 if i % 2 else 2) * f(i * h) for i in range(1, n)))
+    return t, df, max(0.0, 1 - 2 * area)
+
+
+def vals(prefix, key):
+    return [r["curve"][-1][key] for r in runs(prefix, key)]
+
+
 def fmt(r, bold=False):
     if r is None: return "–"
     m, s, n = r
@@ -43,10 +60,15 @@ LAB = {"densesq": ("the dense layer", "稠密層"), "static": ("sparse-fixed", "
        "edgepopup": ("edge-popup", "edge-popup"), "binfixed": ("binary-fixed", "固定二值")}
 for z, zn in [("S", "S"), ("M", "M")]:
     o = E[(z, "ours")][0]
-    better = [k for k in LAB if E[(z, k)] and E[(z, k)][0] < o]
-    worse = [k for k in LAB if E[(z, k)] and E[(z, k)][0] >= o]
+    tied = [k for k in LAB if E[(z, k)] and abs(E[(z, k)][0] - o) < 0.0015]
+    better = [k for k in LAB if E[(z, k)] and E[(z, k)][0] < o and k not in tied]
+    worse = [k for k in LAB if E[(z, k)] and E[(z, k)][0] > o and k not in tied]
     w_en = ", ".join(LAB[k][0] for k in worse); w_zh = "、".join(LAB[k][1] for k in worse)
-    if not better:
+    if not better and tied:
+        t_en = " and ".join(LAB[k][0] for k in tied); t_zh = "、".join(LAB[k][1] for k in tied)
+        V[f"{z}_claim_en"] = f"At {zn}, binary rewiring ({o:.3f}) is tied with {t_en} for the best result, ahead of {w_en}."
+        V[f"{z}_claim_zh"] = f"在 {zn} 尺寸，二值換線（{o:.3f}）和 {t_zh} 並列最佳，並勝過{w_zh}。"
+    elif not better:
         V[f"{z}_claim_en"] = f"At {zn}, binary rewiring is the best method ({o:.3f}), ahead of {w_en}."
         V[f"{z}_claim_zh"] = f"在 {zn} 尺寸，二值換線是表現最好的方法（{o:.3f}），勝過{w_zh}。"
     else:
@@ -54,6 +76,17 @@ for z, zn in [("S", "S"), ("M", "M")]:
         b_zh = "、".join(f"{LAB[k][1]}（{E[(z, k)][0]:.3f}，好 {o - E[(z, k)][0]:.3f}）" for k in better)
         V[f"{z}_claim_en"] = f"At {zn}, binary rewiring ({o:.3f}) is behind only {b_en}, and ahead of {w_en}."
         V[f"{z}_claim_zh"] = f"在 {zn} 尺寸，二值換線（{o:.3f}）只輸給 {b_zh}，並勝過{w_zh}。"
+
+T = {z: welch(vals(f"e7_{z}_ours", "enwik8"), vals(f"e7_{z}_rigl", "enwik8")) for z in "SM"}
+nS, nM = E[("S", "ours")][2], E[("M", "ours")][2]
+V["seed_note_en"] = ("Welch t-tests of binary rewiring against RigL (n=" + f"{nS}" + " seeds each): "
+                     f"S: t={T['S'][0]:.2f}, p={T['S'][2]:.2f}; M: t={T['M'][0]:.2f}, p={T['M'][2]:.2f}. "
+                     + ("Neither difference is significant at p<0.05." if min(T[z][2] for z in "SM") >= 0.05 else
+                        "At least one difference is significant at p<0.05; see the sign of t (positive = RigL better)."))
+V["seed_note_zh"] = ("二值換線對 RigL 的 Welch t 檢定（各 n=" + f"{nS}" + " 個 seed）："
+                     f"S：t={T['S'][0]:.2f}，p={T['S'][2]:.2f}；M：t={T['M'][0]:.2f}，p={T['M'][2]:.2f}。"
+                     + ("兩者的差異在 p<0.05 下都不顯著。" if min(T[z][2] for z in "SM") >= 0.05 else
+                        "至少一個差異在 p<0.05 下顯著（t 為正代表 RigL 較好）。"))
 
 ep_wins = sum([P["ours"][0] < P["ep"][0]] + [E[(z, "ours")][0] < E[(z, "edgepopup")][0] for z in "SM"])
 V["ep_phrase_en"] = f"beats the weight-free supermask baseline (edge-popup) in {ep_wins} of 3 settings"
