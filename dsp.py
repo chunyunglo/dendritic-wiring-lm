@@ -359,7 +359,7 @@ def run(cfg):
             step += 1
             if step % cfg["eval_every"] == 0 or step == total:
                 ev = {c: evaluate(model, corpora[c][1], cfg["ctx"], dev) for c in cfg.get("eval_on", [corpus])}
-                rates = [f.spike_rate.item() for f in model.dendritic() if f.spike_rate is not None]
+                rates = [b.ffn.spike_rate.item() for b in model.blocks if getattr(b.ffn, "spike_rate", None) is not None]
                 log["curve"].append({"step": step, "phase": corpus, "train_bpc": loss.item() / math.log(2), **ev,
                                      **({"spike_rate": sum(rates) / len(rates)} if rates else {})})
                 print(cfg["name"], step, {k: round(v, 3) for k, v in ev.items()}, f"{time.time()-t0:.0f}s", flush=True)

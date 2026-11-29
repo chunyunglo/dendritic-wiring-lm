@@ -1,6 +1,6 @@
 # Part II · Toward a spiking, locally-learned version / 第二部分：邁向脈衝化與局部學習
 
-*Work in progress · started 2026-11-30*
+*Technical report, Part II · 2026-11-30 · enwik8, 2-layer d=128 model, 3 seeds per setting*
 
 **English** · [繁體中文](#繁體中文)
 
@@ -23,14 +23,66 @@ The rest of the Transformer (attention, down-projection) is still a conventional
 
 **Gap:** we found no work that learns the *wiring* of spiking dendritic neurons in a language model, either with a local rule or with any other.
 
-## Status
+## Results
 
-- [x] Local fitness rules implemented (`fitness=` `efb` / `hebb` / `rhebb` / `random` in `dsp.py`)
-- [x] LIF spiking soma implemented (`spiking={"T":4,"lam":0.9}`), with smoke tests passing (firing rate ≈ 20%)
-- [ ] Stage 1 on enwik8 S, 3 seeds (`snn/e10_local.json`): running
-- [ ] Stage 2 on enwik8 S, 3 seeds, plus energy estimate
+**TL;DR.** (1) In the ANN, no local rule beats fixed wiring: rewiring only helps when the fitness is accurate (backprop). (2) After **spiking** the soma (LIF), learning the wiring still clearly beats learning real weights on the same sparse graph (2.449 vs 2.472, p=0.004), and the **local three-factor rule** now improves on fixed wiring (2.487 vs 2.516, p=0.051) and is statistically indistinguishable from real weights trained by backprop (p=0.20). (3) The spiking binary FFN needs **no multiplications** and an estimated **0.29×** the FFN energy of a dense ANN, at a cost of about 0.16 bits/byte.
 
-Results will be added here and summarised in the main README.
+### Stage 1
+
+| Rewiring fitness | local? | bits/byte |
+|---|---|---|
+| backprop gradient (Part I) | no | 2.291 ± 0.008 |
+| *no rewiring (fixed wiring)* | – | 2.334 ± 0.010 |
+| three-factor: pre × local derivative × random broadcast error | yes | 2.344 ± 0.015 |
+| three-factor + stricter margin + longer averaging | yes | 2.356 (n=1) |
+| random rewiring | – | 2.362 ± 0.017 |
+| reward-modulated Hebbian (R-STDP analogue) | yes | 2.374 ± 0.013 |
+| Hebbian (STDP analogue) | yes | 2.379 ± 0.009 |
+
+### Stage 2
+
+| Soma / learning | bits/byte | spike rate |
+|---|---|---|
+| ANN soma (GELU), rewiring by backprop (Part I) | 2.291 ± 0.008 | – |
+| LIF, rewiring by surrogate gradient | 2.449 ± 0.005 | 0.24 |
+| LIF, rewiring by three-factor rule (local) | 2.487 ± 0.014 | 0.20 |
+| LIF, fixed binary wiring | 2.516 ± 0.007 | 0.18 |
+| LIF, fixed sparse wiring + real weights | 2.472 ± 0.003 | 0.19 |
+
+### Energy (FFN only, per token, 45 nm)
+
+| FFN variant | MACs / token | ACs / token | energy / token (nJ) | vs dense |
+|---|---|---|---|---|
+| Dense FFN, squared (H=d) | 65,536 | 0 | 301.5 | 1.00× |
+| RigL / SET, real weights (H=2d, k=d/2) | 98,304 | 0 | 452.2 | 1.50× |
+| Binary ±1 rewired, ANN soma (ours, Part I) | 65,536 | 32,768 | 331.0 | 1.10× |
+| Sparse real weights, LIF soma (T=4, rate 0.19) | 32,768 | 52,078 | 197.6 | 0.66× |
+| Binary ±1 rewired, LIF soma (T=4, rate 0.24) | 0 | 96,959 | 87.3 | 0.29× |
+
+**Statistics (Welch t-tests, n=3 each).** Spiking, wiring vs real weights: p=0.004; spiking, wiring vs fixed: p=0.0003; spiking, three-factor vs fixed: p=0.051; spiking, three-factor vs real weights: p=0.20; ANN, three-factor vs fixed: p=0.43.
+
+### Interpretation
+
+1. **Fitness quality decides whether rewiring helps.** Each swap perturbs the downstream down-projection. In the ANN, the noisy local signals (Hebbian, R-STDP, three-factor) produce swaps whose benefit does not cover that cost. Pure Hebbian is even worse than random, because it clusters *correlated* inputs that are redundant rather than predictive. A stricter swap margin with longer averaging did not fix this (2.356, n=1).
+2. **Spiking changes the picture.** With LIF neurons, fixed random wiring is much worse (2.516), so a good wiring is worth more. The LIF pseudo-derivative also makes a sharper local "post" term than the GELU derivative. The three-factor rule, which uses only presynaptic activity, the neuron's own pseudo-derivative and a broadcast, randomly projected error, recovers about 40% of the gap between fixed wiring and surrogate-gradient rewiring. This is the first configuration in this project where **rewiring without backprop** helps.
+3. **Wiring beats weights more clearly in SNNs** than in ANNs: with LIF somas, 1-bit rewired synapses beat 32-bit real weights on the same fan-in (p=0.004).
+4. **Energy.** The ANN version of Part I has no energy advantage (1.10× dense), because its down-projection still uses MACs over 2× more neurons. In the spiking version both FFN layers are accumulate-only, and the down-projection is only touched by spikes (rate about 0.2), which gives 0.29× dense.
+
+### Limitations
+
+- **Hybrid model.** Attention, embeddings and the down-projection are ANN components trained by backprop through surrogate gradients. Only the FFN's first layer and soma are spiking, and only the *rewiring* signal is local.
+- Direct (analog) input coding into the spiking layer, T=4, one model size, 3 seeds.
+- Energy is estimated from operation counts (45 nm; AC 0.9 pJ, MAC 4.6 pJ) for the FFN only. Memory access and the attention block are not included.
+- The spiking model loses about 0.16 bits/byte compared with the ANN, a typical SNN gap. Closing it (more time steps, learnable thresholds, bipolar spikes as in SpikeLM) is future work.
+
+### Reproduce
+
+```bash
+.venv/bin/python runner.py snn/e10_local.json 1      # stage 1 (local rules, ANN)
+.venv/bin/python runner.py snn/e11_spiking.json 1    # stage 2 (LIF)
+.venv/bin/python runner.py snn/e12_efb_tuned.json 1  # stricter margin + longer averaging
+.venv/bin/python snn/build.py                        # regenerates this README from results/*.json
+```
 
 ---
 
@@ -55,9 +107,66 @@ Transformer 其餘部分（attention、下投影）仍然是用反向傳播訓�
 
 **空缺：** 我們沒有找到任何在語言模型中學習脈衝樹突神經元*接線*的工作，不論是用局部規則還是其他方法。
 
-### 進度
+### 結果
 
-- [x] 局部適應度規則（`dsp.py` 的 `fitness=` `efb` / `hebb` / `rhebb` / `random`）
-- [x] LIF 脈衝細胞體（`spiking={"T":4,"lam":0.9}`），冒煙測試通過，放電率約 20%
-- [ ] 階段 1：enwik8 小模型，3 個 seed（`snn/e10_local.json`），執行中
-- [ ] 階段 2：enwik8 小模型，3 個 seed，加上能耗估計
+**重點摘要：**
+1. 在 ANN 中，沒有任何局部規則贏過固定接線。只有在適應度夠準（反向傳播）時，換線才有幫助。
+2. 細胞體**脈衝化**（LIF）之後：
+   - 學接線仍然明顯勝過「在同一個稀疏圖上學實數權重」（2.449 對 2.472，p=0.004）；
+   - **局部三因子規則**這時開始勝過固定接線（2.487 對 2.516，p=0.051），並且和用反向傳播訓練的實數權重在統計上無法區分（p=0.20）。
+3. 脈衝二值 FFN **完全不需要乘法**，估計 FFN 能耗只有稠密 ANN 的 **0.29 倍**，代價是約 0.16 bits/byte 的效能損失。
+
+### Stage 1
+
+| 換線適應度 | 局部？ | bits/byte |
+|---|---|---|
+| 反向傳播梯度（第一部分） | 否 | 2.291 ± 0.008 |
+| *不換線（固定接線）* | – | 2.334 ± 0.010 |
+| 三因子：突觸前 × 局部導數 × 隨機廣播誤差 | 是 | 2.344 ± 0.015 |
+| 三因子 + 較嚴格門檻 + 較長平均 | 是 | 2.356 (n=1) |
+| 隨機換線 | – | 2.362 ± 0.017 |
+| 獎勵調節 Hebbian（R-STDP） | 是 | 2.374 ± 0.013 |
+| Hebbian（STDP） | 是 | 2.379 ± 0.009 |
+
+### Stage 2
+
+| 細胞體／學習方式 | bits/byte | 放電率 |
+|---|---|---|
+| ANN 細胞體（GELU），反向傳播換線（第一部分） | 2.291 ± 0.008 | – |
+| LIF，代理梯度換線 | 2.449 ± 0.005 | 0.24 |
+| LIF，三因子局部換線 | 2.487 ± 0.014 | 0.20 |
+| LIF，固定二值接線 | 2.516 ± 0.007 | 0.18 |
+| LIF，固定稀疏接線 + 實數權重 | 2.472 ± 0.003 | 0.19 |
+
+### Energy (FFN only, per token, 45 nm)
+
+| FFN variant | MACs / token | ACs / token | energy / token (nJ) | vs dense |
+|---|---|---|---|---|
+| Dense FFN, squared (H=d) | 65,536 | 0 | 301.5 | 1.00× |
+| RigL / SET, real weights (H=2d, k=d/2) | 98,304 | 0 | 452.2 | 1.50× |
+| Binary ±1 rewired, ANN soma (ours, Part I) | 65,536 | 32,768 | 331.0 | 1.10× |
+| Sparse real weights, LIF soma (T=4, rate 0.19) | 32,768 | 52,078 | 197.6 | 0.66× |
+| Binary ±1 rewired, LIF soma (T=4, rate 0.24) | 0 | 96,959 | 87.3 | 0.29× |
+
+**統計（Welch t 檢定，各 n=3）：**
+| 比較 | p 值 |
+|---|---|
+| 脈衝：學接線 vs 學實數權重 | 0.004 |
+| 脈衝：學接線 vs 固定接線 | 0.0003 |
+| 脈衝：三因子 vs 固定接線 | 0.051 |
+| 脈衝：三因子 vs 學實數權重 | 0.20 |
+| ANN：三因子 vs 固定接線 | 0.43 |
+
+#### 解讀
+
+1. **換線有沒有用，取決於適應度的品質。** 每次換線都會擾動下游的下投影。在 ANN 裡，局部訊號（Hebbian、R-STDP、三因子）太吵，換線帶來的好處抵不過擾動的代價。純 Hebbian 甚至比隨機換線還差，因為它聚集的是*彼此相關*、但對預測冗餘的輸入。提高換線門檻並拉長平均時間，也沒有解決這個問題（2.356, n=1）。
+2. **脈衝化改變了結果。** 使用 LIF 神經元時，固定的隨機接線差很多（2.516），所以好的接線更有價值；LIF 的偽導數也比 GELU 的導數更適合當作局部的「突觸後」訊號。三因子規則只用到三樣東西：突觸前活動、神經元自己的偽導數，以及經過隨機投影的廣播誤差。它補回了「固定接線」和「代理梯度換線」之間約 40% 的差距。這是本專案第一個**不靠反向傳播決定換線**、卻真的有幫助的設定。
+3. **在 SNN 中，接線勝過權重的現象比在 ANN 中更明顯。** 使用 LIF 細胞體、相同扇入時，1 bit 的換線突觸勝過 32 bit 的實數權重（p=0.004）。
+4. **能耗。** 第一部分的 ANN 版本在能耗上沒有優勢（是稠密的 1.10 倍），因為下投影仍然對兩倍數量的神經元做乘加。脈衝版本的兩層 FFN 都只做累加，而且下投影只在有脈衝時才計算（放電率約 0.2），所以只有稠密的 0.29 倍。
+
+#### 限制
+
+- **混合式模型。** Attention、embedding 和下投影都是 ANN 元件，透過代理梯度用反向傳播訓練。只有 FFN 的第一層和細胞體是脈衝的，也只有*換線訊號*是局部的。
+- 脈衝層採用直接（類比）輸入編碼，T=4，只測了一種模型尺寸，每個設定 3 個 seed。
+- 能耗只估算 FFN，是從運算次數推算的（45 nm；AC 0.9 pJ，MAC 4.6 pJ），沒有計入記憶體存取和 attention。
+- 脈衝模型比 ANN 差約 0.16 bits/byte，這是 SNN 常見的差距。縮小這個差距（例如更多時間步、可學習的門檻、SpikeLM 式的雙極脈衝）留待未來研究。

@@ -136,7 +136,7 @@ Scaling the budget with k helps slightly (Welch p={rate_p} vs the default, not s
 
 ## 6. Discussion and limitations
 
-**What the results support.** In the settings tested, a Transformer FFN layer with weight-free binary synapses, learned only by local rewiring, performs on par with state-of-the-art dynamic sparse training that stores real weights, and beats a weight-free supermask baseline in most settings. Per synapse this needs log₂d+1 bits instead of an index plus a 32-bit float, and no multiplications. That makes it a natural fit for address-event neuromorphic hardware and in-memory computing, the target of the original paper. The finding that the optimal dendrite is long, governed by input correlation rather than capacity, is a concrete design rule for such hardware.
+**What the results support.** In the settings tested, a Transformer FFN layer with weight-free binary synapses, learned only by local rewiring, performs on par with state-of-the-art dynamic sparse training that stores real weights, and beats a weight-free supermask baseline in most settings. Per synapse this needs log₂d+1 bits instead of an index plus a 32-bit float, and the first layer needs no multiplications. *Caveat:* the down-projection still multiplies, over 2× as many neurons, so the ANN version's estimated FFN energy is 1.10× that of a dense FFN. Only the spiking version (Part II) turns this into a saving, at 0.29×. That makes it a natural fit for address-event neuromorphic hardware and in-memory computing, the target of the original paper. The finding that the optimal dendrite is long, governed by input correlation rather than capacity, is a concrete design rule for such hardware.
 
 **Limitations.**
 1. **Scale.** The largest model has about 1.75M parameters and was trained for 4000 steps on one laptop GPU. Our bits/byte numbers are far from the enwik8 state of the art. These are controlled comparisons, not competitive models.
@@ -149,7 +149,12 @@ Scaling the budget with k helps slightly (Welch p={rate_p} vs the default, not s
 
 ## 7. Part II: spiking and local learning (in progress)
 
-This report is about an ANN whose rewiring fitness uses backprop. A second part, [`snn/`](snn/README.md), replaces the fitness with **local rules** (Hebbian, reward-modulated, three-factor with broadcast error) and the soma with **LIF spiking neurons**, closer to the original paper. Status and results: [snn/README.md](snn/README.md).
+This report is about an ANN whose rewiring fitness uses backprop. [Part II (`snn/`)](snn/README.md) moves closer to the original paper by replacing the fitness with **local rules** and the soma with **LIF spiking neurons** (enwik8 S, 3 seeds):
+- In the ANN, no local rule (Hebbian, R-STDP, three-factor with broadcast error) beats fixed wiring. Rewiring only helps with an accurate fitness.
+- With spiking somas, learned 1-bit wiring beats real weights on the same sparse graph (p=0.004). The local three-factor rule improves on fixed wiring (p=0.051) and matches real weights trained by backprop (p=0.20).
+- The spiking binary FFN is multiplication-free, at an estimated 0.29× the FFN energy of a dense ANN (the ANN version of Part I: 1.10×), for a cost of about 0.16 bits/byte.
+
+Details: [snn/README.md](snn/README.md).
 
 ## 8. Reproducibility
 
