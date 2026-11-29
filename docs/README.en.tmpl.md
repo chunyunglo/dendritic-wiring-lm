@@ -147,7 +147,11 @@ Scaling the budget with k helps slightly (Welch p={rate_p} vs the default, not s
 
 **Next steps.** ≥5 seeds with confidence intervals; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
 
-## 7. Reproducibility
+## 7. Part II: spiking and local learning (in progress)
+
+This report is about an ANN whose rewiring fitness uses backprop. A second part, [`snn/`](snn/README.md), replaces the fitness with **local rules** (Hebbian, reward-modulated, three-factor with broadcast error) and the soma with **LIF spiking neurons**, closer to the original paper. Status and results: [snn/README.md](snn/README.md).
+
+## 8. Reproducibility
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python torch numpy matplotlib

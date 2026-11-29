@@ -2,7 +2,7 @@
 
 # Wiring, Not Weights: Dendritic Structural Plasticity for Transformer Language Models
 
-*Technical report · 2026-11-27 · Chun-Yung Yong Lo*
+*Technical report · 2026-11-30 · Chun-Yung Yong Lo*
 
 > **TL;DR.** We replace the first layer of every Transformer FFN with neurons that have nonlinear dendrites and **binary ±1 synapses with no trainable weight**; the layer learns only by *rewiring* (which input each synapse connects to), following the structural-plasticity rule of Roy & Basu (2015). At equal synapse count and fan-in, this matches dynamic-sparse-training baselines that store a 32-bit weight per synapse (RigL, SET), beats the weight-free supermask baseline (edge-popup) in 3 of 3 settings, and stays within 0.008 bits/byte of RigL on enwik8 at the larger scale. We also find that the paper's capacity-based rule for choosing the number of dendrites is *reversed* for language modelling, and explain why with a branch-alignment analysis.
 
@@ -167,7 +167,11 @@ Scaling the budget with k helps slightly (Welch p=0.62 vs the default, not signi
 
 **Next steps.** ≥5 seeds with confidence intervals; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
 
-## 7. Reproducibility
+## 7. Part II: spiking and local learning (in progress)
+
+This report is about an ANN whose rewiring fitness uses backprop. A second part, [`snn/`](snn/README.md), replaces the fitness with **local rules** (Hebbian, reward-modulated, three-factor with broadcast error) and the soma with **LIF spiking neurons**, closer to the original paper. Status and results: [snn/README.md](snn/README.md).
+
+## 8. Reproducibility
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python torch numpy matplotlib

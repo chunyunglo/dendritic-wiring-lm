@@ -208,7 +208,11 @@ Roy & Basu 用 Mel 的容量 B_N(m)（神經元能實現的不同布林函數數
 
 **下一步：** 至少 5 個 seed 並附信賴區間；在真正的 GPU 上做 3 種以上的模型尺寸，最大到約 1 億參數；加入 CHT 和三值網路基線；把下投影也改成二值；在神經形態硬體或 FPGA 上實際執行 DSP-FFN。
 
-## 7. 重現方式
+## 7. 第二部分：脈衝化與局部學習（進行中）
+
+本報告的模型是 ANN，換線的適應度依賴反向傳播。第二部分 [`snn/`](snn/README.md) 把適應度換成**局部規則**（Hebbian、獎勵調節、帶廣播誤差的三因子規則），並把細胞體換成 **LIF 脈衝神經元**，更貼近原論文。進度與結果見 [snn/README.md](snn/README.md#繁體中文)。
+
+## 8. 重現方式
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python torch numpy matplotlib

@@ -49,11 +49,42 @@ class DenseSqFFN(nn.Module):
     def n_first_layer(s): return s.up.weight.numel()
 
 
+class SpikeFn(torch.autograd.Function):
+    """Heaviside spike with fast-sigmoid surrogate gradient (Zenke & Ganguli 2018)."""
+    @staticmethod
+    def forward(ctx, v):
+        ctx.save_for_backward(v); return (v > 0).to(v.dtype)
+    @staticmethod
+    def backward(ctx, g):
+        v, = ctx.saved_tensors; return g / (1 + SURR_A * v.abs()) ** 2
+
+
+SURR_A = 5.0
+
+
+def surr_grad(v): return 1.0 / (1 + SURR_A * v.abs()) ** 2
+
+
+def lif(I, T, lam):
+    """Leaky integrate-and-fire soma, constant input current I for T steps, soft reset, threshold 1.
+    Returns firing rate (mean spikes), mean pseudo-derivative (for local rules) and spike count."""
+    v = torch.zeros_like(I); r = 0; psi = 0
+    for _ in range(T):
+        v = lam * v + I
+        sp = SpikeFn.apply(v - 1.0)
+        psi = psi + surr_grad(v.detach() - 1.0)
+        v = v - sp                                                  # soft reset
+        r = r + sp
+    return r / T, psi / T
+
+
 class DendriticFFN(nn.Module):
     """H neurons x m branches x k binary synapses, then dense down-projection."""
-    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0):
+    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None):
         super().__init__()
-        s.d, s.H, s.m, s.k, s.branch, s.learn_w = d, H, m, k, branch, learn_w
+        s.spiking = spiking                                        # None or dict(T=..., lam=...)
+        s.spike_rate = None
+        s.d, s.H, s.m, s.k, s.branch, s.learn_w, s.fitness = d, H, m, k, branch, learn_w, fitness
         g = torch.Generator().manual_seed(seed)
         B = H * m
         s.register_buffer("idx", torch.randint(0, d, (B, k), generator=g))
@@ -67,7 +98,9 @@ class DendriticFFN(nn.Module):
         s.gain = nn.Parameter(torch.ones(H) * (0.5 if branch == "square" else 1.0))
         s.bias = nn.Parameter(torch.zeros(H))
         s.down = nn.Linear(H, d)
-        s.W = None
+        s.W = None; s.cache = None; s.Lbar = None
+        if fitness == "efb":   # fixed random broadcast feedback from output error to neurons (random e-prop / DFA)
+            s.register_buffer("Bfb", torch.randn(V, H, generator=g) / math.sqrt(V))
 
     def build_W(s):
         vals = s.w if s.learn_w else s.sgn
@@ -76,22 +109,59 @@ class DendriticFFN(nn.Module):
 
     def forward(s, x):
         W = s.build_W()
-        if s.training and not s.learn_w:
+        if s.training and not s.learn_w and s.fitness == "grad":
             W.requires_grad_(True); W.retain_grad(); s.W = W
         z = (x @ W) / math.sqrt(s.k)                              # (.., H*m) branch input
         if s.branch == "square": b = z * z - 1.0                   # b(z)=z^2/x_thr, x_thr=E[z^2]=1
         elif s.branch == "relu": b = F.relu(z)
         else: b = z                                                # linear = point neuron
         u = b.view(*b.shape[:-1], s.H, s.m).mean(-1)               # soma sums branches
-        return s.down(F.gelu(s.gain * u + s.bias))
+        pre = s.gain * u + s.bias
+        if s.spiking:                                               # LIF soma: output = spike rate over T steps
+            y, psi = lif(pre, s.spiking["T"], s.spiking["lam"])
+            s.spike_rate = y.detach().mean()
+        else:
+            y = F.gelu(pre); psi = None
+        if s.training and not s.learn_w and s.fitness != "grad":   # local signals only (no backprop into fitness)
+            s.cache = (x.detach().reshape(-1, s.d), z.detach().reshape(-1, s.H * s.m),
+                       pre.detach().reshape(-1, s.H), y.detach().reshape(-1, s.H),
+                       None if psi is None else psi.detach().reshape(-1, s.H))
+        return s.down(y)
 
     def n_first_layer(s): return s.idx.numel()
 
     @torch.no_grad()
-    def accumulate(s, beta):
-        if s.W is not None and s.W.grad is not None:
-            s.G.mul_(beta).add_(s.W.grad, alpha=1 - beta)
-        s.W = None; s.age += 1
+    def accumulate(s, beta, err=None, loss=None):
+        """Update fitness G (sign convention of dL/dW: good synapse p has -s_p*G[i_p,j] > 0).
+        grad  : backprop gradient of a virtual weight (pre x backpropagated post error)
+        hebb  : -cov(pre, post soma rate)                 two-factor, unsupervised (STDP analogue)
+        rhebb : -(Lbar - L) * cov(pre, post)              reward-modulated Hebbian (R-STDP analogue)
+        efb   : pre x [local branch/soma derivative x fixed random projection of the output error]
+                (three-factor; third factor = broadcast error, as in random e-prop / DFA)
+        random: random fitness (control: uninformed rewiring)"""
+        new = None
+        if s.fitness == "grad":
+            if s.W is not None and s.W.grad is not None: new = s.W.grad
+        elif s.fitness == "random":
+            new = torch.randn_like(s.G)
+        elif s.cache is not None:
+            x, z, pre, y, psi = s.cache; N = x.shape[0]
+            if s.fitness in ("hebb", "rhebb"):
+                post = (y - y.mean(0)).repeat_interleave(s.m, dim=1)
+                new = -(x.t() @ post) / N
+                if s.fitness == "rhebb":
+                    L = float(loss); s.Lbar = L if s.Lbar is None else 0.99 * s.Lbar + 0.01 * L
+                    new = new * (s.Lbar - L) * 100.0
+            elif s.fitness == "efb" and err is not None:
+                if psi is not None: deriv = psi                                     # LIF pseudo-derivative (e-prop style)
+                else:
+                    c = 0.5 * (1 + torch.erf(pre / math.sqrt(2))); phi = torch.exp(-0.5 * pre * pre) / math.sqrt(2 * math.pi)
+                    deriv = c + pre * phi
+                post = (err @ s.Bfb) * deriv * s.gain                              # neuron-local derivative x broadcast error
+                dz = 2 * z if s.branch == "square" else torch.ones_like(z)
+                new = x.t() @ (post.repeat_interleave(s.m, dim=1) * dz) / (N * s.m * math.sqrt(s.k))
+        if new is not None: s.G.mul_(beta).add_(new, alpha=1 - beta)
+        s.W = None; s.cache = None; s.age += 1
 
     @torch.no_grad()
     def rewire(s, n_R=16, consolidate=0.0, margin=0.0):
@@ -161,7 +231,7 @@ class MaskedFFN(nn.Module):
     def n_first_layer(s): return s.H * s.k
 
     @torch.no_grad()
-    def accumulate(s, beta):
+    def accumulate(s, beta, **kw):
         if s.mode == "rigl" and s.Weff is not None and s.Weff.grad is not None:
             s.gdense = s.Weff.grad.clone()
         s.Weff = None
@@ -215,7 +285,9 @@ class LM(nn.Module):
             if cfg["ffn"] in ("static", "set", "rigl", "edgepopup"):
                 return MaskedFFN(d, cfg["H"], cfg["k"], cfg["ffn"], seed=cfg["seed"] * 100 + l)
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
-                                cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l)
+                                cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l,
+                                fitness=cfg.get("fitness", "grad"), V=cfg.get("V", len(VOCAB)),
+                                spiking=cfg.get("spiking"))
         s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
         s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, V)
         s.register_buffer("mask", torch.triu(torch.ones(s.ctx, s.ctx, dtype=torch.bool), 1))
@@ -271,7 +343,11 @@ def run(cfg):
             with AMP(model.amp): out = fwd(x)
             loss = F.cross_entropy(out.flatten(0, 1).float(), y.flatten())
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step()
-            for f in model.dendritic() + model.masked(): f.accumulate(cfg["beta"])
+            err = None
+            if cfg.get("fitness") == "efb":
+                with torch.no_grad():
+                    err = F.softmax(out.flatten(0, 1).float(), -1); err[torch.arange(err.shape[0]), y.flatten()] -= 1
+            for f in model.dendritic() + model.masked(): f.accumulate(cfg["beta"], err=err, loss=loss.detach())
             stopT = cfg.get("dst_stop", 0.75) * total
             if model.masked() and step % cfg.get("dT", 100) == 0 and 0 < step < stopT:
                 frac = cfg.get("alpha", 0.3) * 0.5 * (1 + math.cos(math.pi * step / stopT))   # RigL cosine drop fraction
@@ -283,7 +359,9 @@ def run(cfg):
             step += 1
             if step % cfg["eval_every"] == 0 or step == total:
                 ev = {c: evaluate(model, corpora[c][1], cfg["ctx"], dev) for c in cfg.get("eval_on", [corpus])}
-                log["curve"].append({"step": step, "phase": corpus, "train_bpc": loss.item() / math.log(2), **ev})
+                rates = [f.spike_rate.item() for f in model.dendritic() if f.spike_rate is not None]
+                log["curve"].append({"step": step, "phase": corpus, "train_bpc": loss.item() / math.log(2), **ev,
+                                     **({"spike_rate": sum(rates) / len(rates)} if rates else {})})
                 print(cfg["name"], step, {k: round(v, 3) for k, v in ev.items()}, f"{time.time()-t0:.0f}s", flush=True)
     log["time"] = time.time() - t0
     if cfg.get("save_model"): torch.save(model.state_dict(), f"results/{cfg['name']}_model.pt")
