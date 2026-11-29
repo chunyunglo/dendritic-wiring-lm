@@ -34,7 +34,7 @@ The rest of the Transformer (attention, down-projection) is still a conventional
 | backprop gradient (Part I) | no | 2.291 ± 0.008 |
 | *no rewiring (fixed wiring)* | – | 2.334 ± 0.010 |
 | three-factor: pre × local derivative × random broadcast error | yes | 2.344 ± 0.015 |
-| three-factor + stricter margin + longer averaging | yes | 2.356 (n=1) |
+| three-factor + stricter margin + longer averaging | yes | 2.346 ± 0.018 |
 | random rewiring | – | 2.362 ± 0.017 |
 | reward-modulated Hebbian (R-STDP analogue) | yes | 2.374 ± 0.013 |
 | Hebbian (STDP analogue) | yes | 2.379 ± 0.009 |
@@ -63,7 +63,7 @@ The rest of the Transformer (attention, down-projection) is still a conventional
 
 ### Interpretation
 
-1. **Fitness quality decides whether rewiring helps.** Each swap perturbs the downstream down-projection. In the ANN, the noisy local signals (Hebbian, R-STDP, three-factor) produce swaps whose benefit does not cover that cost. Pure Hebbian is even worse than random, because it clusters *correlated* inputs that are redundant rather than predictive. A stricter swap margin with longer averaging did not fix this (2.356, n=1).
+1. **Fitness quality decides whether rewiring helps.** Each swap perturbs the downstream down-projection. In the ANN, the noisy local signals (Hebbian, R-STDP, three-factor) produce swaps whose benefit does not cover that cost. Pure Hebbian is even worse than random, because it clusters *correlated* inputs that are redundant rather than predictive. A stricter swap margin with longer averaging did not fix this (2.346 ± 0.018, n=3).
 2. **Spiking changes the picture.** With LIF neurons, fixed random wiring is much worse (2.516), so a good wiring is worth more. The LIF pseudo-derivative also makes a sharper local "post" term than the GELU derivative. The three-factor rule, which uses only presynaptic activity, the neuron's own pseudo-derivative and a broadcast, randomly projected error, recovers about 40% of the gap between fixed wiring and surrogate-gradient rewiring. This is the first configuration in this project where **rewiring without backprop** helps.
 3. **Wiring beats weights more clearly in SNNs** than in ANNs: with LIF somas, 1-bit rewired synapses beat 32-bit real weights on the same fan-in (p=0.004).
 4. **Energy.** The ANN version of Part I has no energy advantage (1.10× dense), because its down-projection still uses MACs over 2× more neurons. In the spiking version both FFN layers are accumulate-only, and the down-projection is only touched by spikes (rate about 0.2), which gives 0.29× dense.
@@ -123,7 +123,7 @@ Transformer 其餘部分（attention、下投影）仍然是用反向傳播訓�
 | 反向傳播梯度（第一部分） | 否 | 2.291 ± 0.008 |
 | *不換線（固定接線）* | – | 2.334 ± 0.010 |
 | 三因子：突觸前 × 局部導數 × 隨機廣播誤差 | 是 | 2.344 ± 0.015 |
-| 三因子 + 較嚴格門檻 + 較長平均 | 是 | 2.356 (n=1) |
+| 三因子 + 較嚴格門檻 + 較長平均 | 是 | 2.346 ± 0.018 |
 | 隨機換線 | – | 2.362 ± 0.017 |
 | 獎勵調節 Hebbian（R-STDP） | 是 | 2.374 ± 0.013 |
 | Hebbian（STDP） | 是 | 2.379 ± 0.009 |
@@ -159,7 +159,7 @@ Transformer 其餘部分（attention、下投影）仍然是用反向傳播訓�
 
 #### 解讀
 
-1. **換線有沒有用，取決於適應度的品質。** 每次換線都會擾動下游的下投影。在 ANN 裡，局部訊號（Hebbian、R-STDP、三因子）太吵，換線帶來的好處抵不過擾動的代價。純 Hebbian 甚至比隨機換線還差，因為它聚集的是*彼此相關*、但對預測冗餘的輸入。提高換線門檻並拉長平均時間，也沒有解決這個問題（2.356, n=1）。
+1. **換線有沒有用，取決於適應度的品質。** 每次換線都會擾動下游的下投影。在 ANN 裡，局部訊號（Hebbian、R-STDP、三因子）太吵，換線帶來的好處抵不過擾動的代價。純 Hebbian 甚至比隨機換線還差，因為它聚集的是*彼此相關*、但對預測冗餘的輸入。提高換線門檻並拉長平均時間，也沒有解決這個問題（2.346 ± 0.018, n=3）。
 2. **脈衝化改變了結果。** 使用 LIF 神經元時，固定的隨機接線差很多（2.516），所以好的接線更有價值；LIF 的偽導數也比 GELU 的導數更適合當作局部的「突觸後」訊號。三因子規則只用到三樣東西：突觸前活動、神經元自己的偽導數，以及經過隨機投影的廣播誤差。它補回了「固定接線」和「代理梯度換線」之間約 40% 的差距。這是本專案第一個**不靠反向傳播決定換線**、卻真的有幫助的設定。
 3. **在 SNN 中，接線勝過權重的現象比在 ANN 中更明顯。** 使用 LIF 細胞體、相同扇入時，1 bit 的換線突觸勝過 32 bit 的實數權重（p=0.004）。
 4. **能耗。** 第一部分的 ANN 版本在能耗上沒有優勢（是稠密的 1.10 倍），因為下投影仍然對兩倍數量的神經元做乘加。脈衝版本的兩層 FFN 都只做累加，而且下投影只在有脈衝時才計算（放電率約 0.2），所以只有稠密的 0.29 倍。
