@@ -18,10 +18,12 @@ s = open("snn/README.md").read()
 if g and w and f:
     pgf, pgw = welch(g, f)[2], welch(g, w)[2]
     dw = st.mean(w) - st.mean(g)
-    en = (f"The ranking is the same as in Parts I–II (rewired wiring < real weights < fixed wiring), but with n=2 neither difference is significant "
-          f"(wiring beats weights by {dw:.3f} bits/byte). Full spiking costs about {st.mean(g) - 2.291:.2f} bits/byte relative to the ANN of Part I (2.291), "
-          f"compared with 0.15 for the hybrid model.")
-    zh = (f"排序和第一、二部分相同（換線 < 實數權重 < 固定接線），但只有 n=2，兩個差距都不顯著（換線比權重好 {dw:.3f} bits/byte）。"
+    n = len(g); sig = lambda q: "significant" if q < 0.05 else ("borderline" if q < 0.1 else "not significant")
+    zsig = lambda q: "顯著" if q < 0.05 else ("邊緣顯著" if q < 0.1 else "不顯著")
+    en = (f"The ranking is the same as in Parts I–II (rewired wiring < real weights < fixed wiring). With n={n}, wiring vs fixed wiring is "
+          f"{sig(pgf)} and wiring vs real weights ({dw:.3f} bits/byte) is {sig(pgw)}. Full spiking costs about {st.mean(g) - 2.291:.2f} bits/byte "
+          f"relative to the ANN of Part I (2.291), compared with 0.15 for the hybrid model.")
+    zh = (f"排序和第一、二部分相同（換線 < 實數權重 < 固定接線）。n={n} 時，換線 vs 固定接線{zsig(pgf)}，換線 vs 實數權重（差 {dw:.3f} bits/byte）{zsig(pgw)}。"
           f"完整脈衝化相對第一部分的 ANN（2.291）約損失 {st.mean(g) - 2.291:.2f} bits/byte，混合式模型則是 0.15。")
     base = energy.block_energy()[2]; e = energy.block_energy(rates=energy.layer_rates("e17_decay_grad"), ffn_rate=energy.spike_rate("e17_decay_grad"))[2]
     rep = dict(fs_g=F(g), fs_w=F(w), fs_f=F(f), fs_pgf=f"{pgf:.3f}", fs_pgw=f"{pgw:.3f}", fs_sentence_en=en, fs_sentence_zh=zh, fs_energy=f"{e / base:.2f}")

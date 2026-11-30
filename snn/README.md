@@ -76,17 +76,17 @@ In stages 1–3 the rest of the Transformer (attention, down-projection) is stil
 | spiking, plain causal sum | rewired binary wiring | 3.450 ± 0.001 | 0.68 |
 | spiking, plain causal sum | real weights | 3.459 ± 0.002 | 0.69 |
 | spiking, plain causal sum | fixed binary wiring | 3.469 ± 0.001 | 0.69 |
-| spiking, multi-scale decay | rewired binary wiring | 2.775 ± 0.012 (n=2) | 0.57 |
-| spiking, multi-scale decay | real weights | 2.794 ± 0.013 (n=2) | 0.56 |
-| spiking, multi-scale decay | fixed binary wiring | 2.841 ± 0.004 (n=2) | 0.57 |
+| spiking, multi-scale decay | rewired binary wiring | 2.774 ± 0.009 | 0.56 |
+| spiking, multi-scale decay | real weights | 2.793 ± 0.009 | 0.56 |
+| spiking, multi-scale decay | fixed binary wiring | 2.838 ± 0.006 | 0.57 |
 
 ### Energy, whole blocks (projections + FFN), 45 nm
 
 | model (projections + FFN, 2 layers) | MACs / token | ACs / token | energy / token (nJ) | vs ANN |
 |---|---|---|---|---|
 | ANN reference: real attention projections + dense FFN (H=d) | 196,608 | 0 | 904.4 | 1.00× |
-| Fully spiking, decayed attention, rewired binary FFN | 0 | 413,817 | 372.4 | 0.41× |
-| Fully spiking, decayed attention, fixed binary FFN | 0 | 379,281 | 341.4 | 0.38× |
+| Fully spiking, decayed attention, rewired binary FFN | 0 | 412,709 | 371.4 | 0.41× |
+| Fully spiking, decayed attention, fixed binary FFN | 0 | 381,590 | 343.4 | 0.38× |
 
 **Statistics (Welch t-tests; spiking runs n=5, ANN runs n=3).** Spiking, wiring vs real weights: p=0.030; spiking, wiring vs fixed: p<0.001; spiking, three-factor vs fixed: p=0.014; spiking, three-factor vs real weights: p=0.061 (weights better); ANN, three-factor vs fixed: p=0.43. (With n=3 these were 0.004, 0.0003, 0.051 and 0.20; the extra two seeds weaken the first and strengthen the third.)
 
@@ -116,7 +116,7 @@ Here **every** layer receives ternary spikes: the attention block (q, k, v, outp
 
 So the bottleneck is the spiking attention, not the spiking dendritic FFN. Without softmax, every past position contributes with the same weight, and the current position cannot single out recent context. A per-head exponential decay (as in RetNet and the RWKV core of SpikeGPT) restores a recency bias. It can be implemented as a leaky recurrent state, the same operation as the LIF membrane leak.
 
-**Results with decayed spiking attention (4000 steps):** rewired binary FFN 2.775 ± 0.012 (n=2), real weights 2.794 ± 0.013 (n=2), fixed binary wiring 2.841 ± 0.004 (n=2). Rewiring vs fixed wiring: p=0.058. Rewiring vs real weights: p=0.275. The ranking is the same as in Parts I–II (rewired wiring < real weights < fixed wiring), but with n=2 neither difference is significant (wiring beats weights by 0.019 bits/byte). Full spiking costs about 0.48 bits/byte relative to the ANN of Part I (2.291), compared with 0.15 for the hybrid model.
+**Results with decayed spiking attention (4000 steps):** rewired binary FFN 2.774 ± 0.009 (n=3), real weights 2.793 ± 0.009 (n=3), fixed binary wiring 2.838 ± 0.006 (n=3). Rewiring vs fixed wiring: p=0.001. Rewiring vs real weights: p=0.058. The ranking is the same as in Parts I–II (rewired wiring < real weights < fixed wiring). With n=3, wiring vs fixed wiring is significant and wiring vs real weights (0.020 bits/byte) is borderline. Full spiking costs about 0.48 bits/byte relative to the ANN of Part I (2.291), compared with 0.15 for the hybrid model.
 
 **Energy.** Counting the projections and FFNs of both blocks (attention scores and the embedding/head excluded), the fully spiking model needs no MACs and an estimated 0.41× the energy of the real-valued reference (table above). The attention-score cost scales with context length in both models; in the spiking model it is ternary and accumulate-only, apart from the decay, which is one multiply per state entry per step (like a membrane leak).
 
@@ -222,17 +222,17 @@ So the bottleneck is the spiking attention, not the spiking dendritic FFN. Witho
 | 脈衝，單純因果加總 | 換線二值接線 | 3.450 ± 0.001 | 0.68 |
 | 脈衝，單純因果加總 | 實數權重 | 3.459 ± 0.002 | 0.69 |
 | 脈衝，單純因果加總 | 固定二值接線 | 3.469 ± 0.001 | 0.69 |
-| 脈衝，多尺度衰減 | 換線二值接線 | 2.775 ± 0.012 (n=2) | 0.57 |
-| 脈衝，多尺度衰減 | 實數權重 | 2.794 ± 0.013 (n=2) | 0.56 |
-| 脈衝，多尺度衰減 | 固定二值接線 | 2.841 ± 0.004 (n=2) | 0.57 |
+| 脈衝，多尺度衰減 | 換線二值接線 | 2.774 ± 0.009 | 0.56 |
+| 脈衝，多尺度衰減 | 實數權重 | 2.793 ± 0.009 | 0.56 |
+| 脈衝，多尺度衰減 | 固定二值接線 | 2.838 ± 0.006 | 0.57 |
 
 ### 能耗：整個 block（投影層 + FFN），45 nm
 
 | model (projections + FFN, 2 layers) | MACs / token | ACs / token | energy / token (nJ) | vs ANN |
 |---|---|---|---|---|
 | ANN reference: real attention projections + dense FFN (H=d) | 196,608 | 0 | 904.4 | 1.00× |
-| Fully spiking, decayed attention, rewired binary FFN | 0 | 413,817 | 372.4 | 0.41× |
-| Fully spiking, decayed attention, fixed binary FFN | 0 | 379,281 | 341.4 | 0.38× |
+| Fully spiking, decayed attention, rewired binary FFN | 0 | 412,709 | 371.4 | 0.41× |
+| Fully spiking, decayed attention, fixed binary FFN | 0 | 381,590 | 343.4 | 0.38× |
 
 **統計（Welch t 檢定；脈衝版 n=5，ANN 版 n=3）：**
 | 比較 | p 值 |
@@ -270,11 +270,11 @@ So the bottleneck is the spiking attention, not the spiking dendritic FFN. Witho
 所以瓶頸在脈衝 attention，不在脈衝樹突 FFN。沒有 softmax 時，過去每個位置的權重都一樣，模型無法特別注意最近的上下文。每個 head 加上指數衰減（類似 RetNet，以及 SpikeGPT 使用的 RWKV 核心）就能恢復「近的比較重要」的偏好。這個衰減可以實作成會漏電的遞迴狀態，和 LIF 膜電位的漏電是同一種運算。
 
 **加上衰減後的結果（4000 步）：**
-- 換線二值 FFN：2.775 ± 0.012 (n=2)；
-- 實數權重：2.794 ± 0.013 (n=2)；
-- 固定二值接線：2.841 ± 0.004 (n=2)。
+- 換線二值 FFN：2.774 ± 0.009 (n=3)；
+- 實數權重：2.793 ± 0.009 (n=3)；
+- 固定二值接線：2.838 ± 0.006 (n=3)。
 
-換線 vs 固定接線：p=0.058。換線 vs 實數權重：p=0.275。排序和第一、二部分相同（換線 < 實數權重 < 固定接線），但只有 n=2，兩個差距都不顯著（換線比權重好 0.019 bits/byte）。完整脈衝化相對第一部分的 ANN（2.291）約損失 0.48 bits/byte，混合式模型則是 0.15。
+換線 vs 固定接線：p=0.001。換線 vs 實數權重：p=0.058。排序和第一、二部分相同（換線 < 實數權重 < 固定接線）。n=3 時，換線 vs 固定接線顯著，換線 vs 實數權重（差 0.020 bits/byte）邊緣顯著。完整脈衝化相對第一部分的 ANN（2.291）約損失 0.48 bits/byte，混合式模型則是 0.15。
 
 **能耗。** 計入兩個 block 的投影層和 FFN（不含 attention 分數、embedding 和輸出層），完整脈衝模型完全不需要乘加運算，估計能耗是實數參考模型的 0.41 倍（見上表）。兩種模型的 attention 分數成本都隨上下文長度增加；在脈衝模型中它是三值、只做累加，唯一的乘法是衰減：每個狀態元素每一步乘一次，就像膜電位漏電。
 

@@ -156,7 +156,7 @@ This report is about an ANN whose rewiring fitness uses backprop. [Part II (`snn
 - In the ANN, no local rule (Hebbian, R-STDP, three-factor with broadcast error) beats fixed wiring. Rewiring only helps with an accurate fitness.
 - With spiking somas, learned 1-bit wiring beats real weights on the same sparse graph (p=0.030), and this holds at every number of time steps T=1–16. The local three-factor rule improves on fixed wiring (p=0.014) and comes close to real weights trained by backprop (p=0.061).
 - The spiking binary FFN is multiplication-free, at an estimated 0.29× the FFN energy of a dense ANN (the ANN version of Part I: 1.10×), for a cost of about 0.15 bits/byte.
-- In a **fully spiking** Transformer, softmax-free spiking attention fails at causal LM (only bigram–trigram context). Multi-scale causal decay fixes most of it (3.45 → 2.78 bits/byte, 2 seeds; rewired wiring < real weights < fixed wiring, not yet significant), at an estimated 0.41× the block energy of the ANN. See [snn/README.md](snn/README.md) §Stage 4.
+- In a **fully spiking** Transformer, softmax-free spiking attention fails at causal LM (only bigram–trigram context). Multi-scale causal decay fixes most of it (3.45 → 2.77 bits/byte, 3 seeds; rewired wiring beats fixed wiring, p=0.001, and real weights, p=0.058), at an estimated 0.41× the block energy of the ANN. See [snn/README.md](snn/README.md) §Stage 4.
 
 ### Part III: how long should a dendritic branch be?
 
