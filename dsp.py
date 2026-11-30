@@ -91,8 +91,8 @@ def lif_seq(I, lam):
 
 class DendriticFFN(nn.Module):
     """H neurons x m branches x k binary synapses, then dense down-projection."""
-    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None, whiten=False):
-        super().__init__()
+    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None, whiten=False, pool="mean"):
+        super().__init__(); s.pool = pool                          # how the soma combines branches: mean (default) | max
         s.whiten = whiten                                          # ZCA-whiten the FFN input (removes input correlations)
         if whiten:
             s.register_buffer("w_mu", torch.zeros(d)); s.register_buffer("w_cov", torch.eye(d))
@@ -147,7 +147,9 @@ class DendriticFFN(nn.Module):
         if s.branch == "square": b = z * z - 1.0                   # b(z)=z^2/x_thr, x_thr=E[z^2]=1
         elif s.branch == "relu": b = F.relu(z)
         else: b = z                                                # linear = point neuron
-        u = b.view(*b.shape[:-1], s.H, s.m).mean(-1)               # soma sums branches
+        bb = b.view(*b.shape[:-1], s.H, s.m)
+        u = bb.amax(-1) if s.pool == "max" else bb.mean(-1)        # soma combines branches
+        s.u_last = u
         pre = s.gain * u + s.bias
         if s.spiking:                                               # LIF soma: output = spike rate over T steps
             y, psi = lif(pre, s.spiking["T"], s.spiking["lam"])
@@ -354,7 +356,8 @@ class LM(nn.Module):
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l,
                                 fitness=cfg.get("fitness", "grad"), V=cfg.get("V", len(VOCAB)),
-                                spiking=cfg.get("spiking"), whiten=cfg.get("whiten", False))
+                                spiking=cfg.get("spiking"), whiten=cfg.get("whiten", False),
+                                pool=cfg.get("pool", "mean"))
         fs = cfg.get("full_spike")
         s.blocks = nn.ModuleList([SpikingBlock(d, cfg["nh"], mk(l), fs["T"], fs["lam"], fs.get("norm")) if fs else
                                   Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])

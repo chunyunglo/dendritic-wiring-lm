@@ -114,3 +114,38 @@ rep = dict(P_EN=ptable("en"), P_ZH=ptable("zh"), **{k: f"{v:.2f}" for k, v in R2
            l_4_32=f"{st.mean(vals('e18_m4k32', 'prose')):.3f}")
 for k, v in rep.items(): s = s.replace("{" + k + "}", v)
 open("theory/README.md", "w").write(s); print("filled R5")
+
+# ---- R6: kurtosis + max pooling ----
+import torch
+K = json.load(open("results/kurtosis.json"))
+_z = torch.randn(1_000_000, 16, generator=torch.Generator().manual_seed(0)); _b = _z * _z - 1
+_k = lambda x: (((x - x.mean()) ** 4).mean() / ((x - x.mean()) ** 2).mean() ** 2 - 3).item()
+
+
+def ktable(lang):
+    h = ("| m | branch kurtosis | soma-input kurtosis | branch ÷ m | branch correlation | loss (bits/char) |" if lang == "en" else
+         "| m | 分支峰度 | 細胞體輸入峰度 | 分支峰度 ÷ m | 分支間相關 | 損失（bits/char） |")
+    out = [h, "|---|---|---|---|---|---|"]
+    for m in (1, 4, 8, 16):
+        r = K[f"rw_m{m}"]; c = "–" if m == 1 else f"{r['branch_corr']:.3f}"
+        out.append(f"| {m} | {r['kurt_branch']:.1f} | **{r['kurt_soma']:.2f}** | {r['kurt_branch'] / m:.2f} | {c} | {st.mean(vals(SRC['prose'][m], 'prose')):.3f} |")
+    return "\n".join(out)
+
+
+def maxline(lang):
+    parts = []
+    for m in (4, 16):
+        a, b = vals(f"e19_max_m{m}", "prose"), vals(f"e4_m{m}_rw", "prose")
+        parts.append((m, st.mean(a), st.mean(b), welch(a, b)[2]))
+    if lang == "en":
+        return "; ".join(f"m={m}: max {x:.3f} vs mean {y:.3f} (p={p:.2f})" for m, x, y, p in parts) + \
+               f". Max pooling is, if anything, slightly worse, and m=16 with max stays far behind m=1 ({st.mean(vals('e4_m1_rw', 'prose')):.3f})."
+    return "；".join(f"m={m}：取最大值 {x:.3f}，取平均 {y:.3f}（p={p:.2f}）" for m, x, y, p in parts) + \
+           f"。取最大值甚至略差，而且 m=16 取最大值仍遠落後於 m=1（{st.mean(vals('e4_m1_rw', 'prose')):.3f}）。"
+
+
+s = open("theory/README.md").read()
+for k, v in dict(K_EN=ktable("en"), K_ZH=ktable("zh"), MAX_EN=maxline("en"), MAX_ZH=maxline("zh"),
+                 sim_max16=f"{_k(_b.amax(1)):.1f}", sim_mean16=f"{_k(_b.mean(1)):.2f}").items():
+    s = s.replace("{" + k + "}", v)
+open("theory/README.md", "w").write(s); print("filled R6")

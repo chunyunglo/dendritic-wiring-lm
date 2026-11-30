@@ -1,6 +1,6 @@
 # Part III · How long should a dendritic branch be? / 第三部分：樹突分支該多長？
 
-*Technical report, Part III · 2026-12-01 (R5 added the same day) · 2-layer d=128 model, H=256 neurons, s=64 binary synapses per neuron, 3 corpora*
+*Technical report, Part III · 2026-12-01 (R5–R6 added the same day) · 2-layer d=128 model, H=256 neurons, s=64 binary synapses per neuron, 3 corpora*
 
 **English** · [繁體中文](#繁體中文)
 
@@ -76,11 +76,28 @@ We added five (m, k) configurations off the s=64 line, chosen so that pairs of c
 
 **Revised conclusion.** What hurts is having **many branches whose outputs are averaged** at the soma, not having short branches or few synapses. The practical rule gets sharper: a dendritic neuron in this LM should have one (or very few) long nonlinear branch. A single 16-synapse branch beats the 64-synapse, 16-branch design that the capacity criterion recommends.
 
-**Candidate mechanism (untested, stated as a prediction).** A squared branch output z²−1 is heavy-tailed (for Gaussian z it is a shifted χ²₁ with excess kurtosis 12), so a single-branch neuron is *selective*: it fires strongly for a few inputs. The soma averages m branch outputs; if they are roughly independent, the excess kurtosis falls as 12/m and the neuron input approaches a Gaussian (central limit theorem). The learnable per-neuron gain can rescale it but cannot restore the shape. Predictions: (i) soma-input kurtosis falls roughly as 1/m in trained models; (ii) replacing the mean over branches with a max, or applying a soma nonlinearity to each branch before pooling, should remove most of the m-penalty.
+## R6. Testing the averaging mechanism
+
+**Hypothesis.** A squared branch output z²−1 is heavy-tailed (shifted χ²₁, excess kurtosis 12 for Gaussian z), so a single-branch neuron is *selective*. Averaging m nearly independent branches drives the soma input toward a Gaussian (central limit theorem), and the learnable gain can rescale it but not restore its shape. Two predictions were stated before measuring.
+
+**(i) Soma-input kurtosis falls as about 1/m: confirmed.** Measured on the saved prose models (rewired; median over neurons, mean over layers and seeds; `theory/kurtosis.py`):
+
+| m | branch kurtosis | soma-input kurtosis | branch ÷ m | branch correlation | loss (bits/char) |
+|---|---|---|---|---|---|
+| 1 | 10.4 | **10.39** | 10.39 | – | 2.115 |
+| 4 | 9.1 | **3.42** | 2.28 | 0.034 | 2.132 |
+| 8 | 8.9 | **1.69** | 1.11 | 0.016 | 2.148 |
+| 16 | 8.8 | **0.87** | 0.55 | 0.008 | 2.181 |
+
+Each branch stays heavy-tailed (kurtosis ≈ 9), branches within a neuron are almost uncorrelated, and the soma input loses its tail roughly as 1/m (slightly slower, because of the small positive correlation). Loss rises in the same order.
+
+**(ii) Restoring the tail removes the penalty: falsified.** We replaced the mean over branches by a **max** (`pool: "max"`). For independent χ²₁ branches this keeps far more of the tail (simulated excess kurtosis at m=16: 3.3 for max vs 0.74 for mean). The penalty does not shrink: m=4: max 2.143 vs mean 2.132 (p=0.31); m=16: max 2.190 vs mean 2.181 (p=0.11). Max pooling is, if anything, slightly worse, and m=16 with max stays far behind m=1 (2.115).
+
+**Conclusion of R5–R6.** The empirical law is robust: **loss grows with the number of branches, not with synapse count or pair coverage, and many-branch neurons have Gaussianised soma inputs.** But restoring a heavy tail by max-pooling does not help, so the loss of kurtosis is a correlate, not a sufficient cause. A confound remains: with max pooling, the gradient and therefore the rewiring fitness reach only the winning branch, so the other branches rewire much more slowly. The mechanism behind the branch-count penalty is still open. We report the law, the confirmed prediction and the falsified one.
 
 ## Limitations
 
-Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size. The dense reference for B(k) is a single seed. The greedy estimate of ρ\*(k) is a lower bound. Whitening and R5 were tested on prose only.
+Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size. The dense reference for B(k) is a single seed. The greedy estimate of ρ\*(k) is a lower bound. Whitening, R5 and R6 were tested on prose only.
 
 ## Reproduce
 
@@ -89,6 +106,8 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 .venv/bin/python theory/clusterability.py             # B(k) from the dense references -> results/clusterability.json
 .venv/bin/python runner.py theory/e16_whiten.json 1   # whitening falsification test
 .venv/bin/python runner.py theory/e18_pairs.json 1    # R5: matched pair coverage, different synapse counts
+.venv/bin/python theory/kurtosis.py                   # R6 (i): soma-input kurtosis of the saved m-sweep models
+.venv/bin/python runner.py theory/e19_maxpool.json 1  # R6 (ii): max instead of mean over branches
 .venv/bin/python theory/build.py                      # regenerates this README
 ```
 
@@ -174,7 +193,24 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 
 **修正後的結論。** 真正有害的是**很多條分支、在細胞體被平均**，而不是分支短或突觸少。實用準則因此更明確：這個語言模型中的樹突神經元應該只有一條（或極少數幾條）長的非線性分支。一條只有 16 個突觸的分支，就勝過容量準則推薦、有 64 個突觸的 16 分支設計。
 
-**候選機制（尚未檢驗，以預測的形式寫出）。** 平方分支的輸出 z²−1 是重尾分布（z 為高斯時，它是平移後的 χ²₁，超額峰度 12），所以只有一條分支的神經元很*有選擇性*：只對少數輸入強烈反應。細胞體把 m 條分支的輸出平均；如果它們大致獨立，超額峰度會降到 12/m，神經元的輸入趨近高斯分布（中央極限定理）。每個神經元可學的增益只能調整尺度，無法恢復分布的形狀。可檢驗的預測：(i) 訓練後模型的細胞體輸入峰度約隨 1/m 下降；(ii) 把「對分支取平均」改成取最大值，或在合併前先對每條分支套用細胞體非線性，應該能消除大部分的 m 懲罰。
+### R6：檢驗「平均」的機制
+
+**假說。** 平方分支的輸出 z²−1 是重尾分布（z 為高斯時是平移後的 χ²₁，超額峰度 12），所以只有一條分支的神經元很有*選擇性*。把 m 條幾乎獨立的分支平均後，根據中央極限定理，細胞體的輸入會趨近高斯分布；可學的增益只能調整尺度，無法恢復分布的形狀。我們在量測之前先寫下了兩個預測。
+
+**(i) 細胞體輸入的峰度約隨 1/m 下降：成立。** 在已存的 prose 模型上量測（換線版；對神經元取中位數，再對層和 seed 取平均；`theory/kurtosis.py`）：
+
+| m | 分支峰度 | 細胞體輸入峰度 | 分支峰度 ÷ m | 分支間相關 | 損失（bits/char） |
+|---|---|---|---|---|---|
+| 1 | 10.4 | **10.39** | 10.39 | – | 2.115 |
+| 4 | 9.1 | **3.42** | 2.28 | 0.034 | 2.132 |
+| 8 | 8.9 | **1.69** | 1.11 | 0.016 | 2.148 |
+| 16 | 8.8 | **0.87** | 0.55 | 0.008 | 2.181 |
+
+每條分支本身仍是重尾分布（峰度約 9），同一個神經元的分支之間幾乎不相關，而細胞體輸入的尾巴大致隨 1/m 消失（因為分支間有微小的正相關，下降得稍慢一點）。損失也照同樣的順序上升。
+
+**(ii) 把重尾恢復就能消除懲罰：被否證。** 我們把「對分支取平均」改成「取**最大值**」（`pool: "max"`）。對獨立的 χ²₁ 分支來說，取最大值能保留多得多的尾巴（模擬的 m=16 超額峰度：取最大值 3.3，取平均 0.74）。但懲罰沒有變小：m=4：取最大值 2.143，取平均 2.132（p=0.31）；m=16：取最大值 2.190，取平均 2.181（p=0.11）。取最大值甚至略差，而且 m=16 取最大值仍遠落後於 m=1（2.115）。
+
+**R5–R6 的結論。** 經驗規律很穩健：**損失隨分支數量增加，和突觸數、配對覆蓋數無關；而且多分支神經元的細胞體輸入會被「高斯化」。** 但用取最大值恢復重尾並沒有幫助，所以峰度下降只是伴隨現象，不是充分的原因。還有一個混淆因素：取最大值時，梯度（也就是換線的適應度）只會傳到勝出的那條分支，其他分支換線慢得多。造成分支數懲罰的機制仍是未解問題。我們回報這個規律、一個成立的預測和一個被否證的預測。
 
 ### 限制
 
@@ -182,4 +218,4 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 - 只測了一種模型尺寸。
 - 計算 B(k) 用的稠密參考模型只有 1 個 seed。
 - ρ\*(k) 的貪婪估計只是下界。
-- 白化實驗和 R5 只在 prose 上做。
+- 白化實驗、R5 和 R6 只在 prose 上做。
