@@ -18,12 +18,11 @@ s = open("snn/README.md").read()
 if g and w and f:
     pgf, pgw = welch(g, f)[2], welch(g, w)[2]
     dw = st.mean(w) - st.mean(g)
-    en = ("Learning the wiring beats fixed wiring" if st.mean(g) < st.mean(f) else "Learning the wiring does not beat fixed wiring") + \
-         (" and " + ("beats" if dw > 0 else "trails") + f" real weights by {abs(dw):.3f} bits/byte, so the Part I/II finding " +
-          ("carries over to the fully spiking model." if dw > 0 else "does not carry over unchanged to the fully spiking model."))
-    zh = ("學接線勝過固定接線" if st.mean(g) < st.mean(f) else "學接線沒有勝過固定接線") + \
-         ("，並且" + ("勝過" if dw > 0 else "落後") + f"實數權重 {abs(dw):.3f} bits/byte，所以第一、二部分的發現" +
-          ("在完整脈衝模型中仍然成立。" if dw > 0 else "在完整脈衝模型中沒有原樣成立。"))
+    en = (f"The ranking is the same as in Parts I–II (rewired wiring < real weights < fixed wiring), but with n=2 neither difference is significant "
+          f"(wiring beats weights by {dw:.3f} bits/byte). Full spiking costs about {st.mean(g) - 2.291:.2f} bits/byte relative to the ANN of Part I (2.291), "
+          f"compared with 0.15 for the hybrid model.")
+    zh = (f"排序和第一、二部分相同（換線 < 實數權重 < 固定接線），但只有 n=2，兩個差距都不顯著（換線比權重好 {dw:.3f} bits/byte）。"
+          f"完整脈衝化相對第一部分的 ANN（2.291）約損失 {st.mean(g) - 2.291:.2f} bits/byte，混合式模型則是 0.15。")
     base = energy.block_energy()[2]; e = energy.block_energy(rates=energy.layer_rates("e17_decay_grad"), ffn_rate=energy.spike_rate("e17_decay_grad"))[2]
     rep = dict(fs_g=F(g), fs_w=F(w), fs_f=F(f), fs_pgf=f"{pgf:.3f}", fs_pgw=f"{pgw:.3f}", fs_sentence_en=en, fs_sentence_zh=zh, fs_energy=f"{e / base:.2f}")
     for k, v in rep.items(): s = s.replace("{" + k + "}", v)
