@@ -1,0 +1,115 @@
+# Part III · How long should a dendritic branch be? / 第三部分：樹突分支該多長？
+
+*Technical report, Part III · 2026-12-01 · 2-layer d=128 model, H=256 neurons, s=64 binary synapses per neuron, 3 corpora*
+
+**English** · [繁體中文](#繁體中文)
+
+## Question
+
+Every neuron has a fixed budget of s = m·k = 64 synapses, split into m branches of k synapses each. Roy & Basu (2015) choose m by maximising the Poirazi–Mel capacity B_N(m), the number of Boolean functions the neuron can realise. For our sizes that rule picks **m=16** (16 branches of 4 synapses). Part I (§5.3 of the [main README](../README.md)) found the opposite on one corpus. Part III asks three things:
+
+1. Does the reversal hold across corpora?
+2. Can a data-driven criterion, computed *before* training any dendritic model, predict the best m?
+3. If it can, is its explanation the right one?
+
+## A data criterion: clusterability
+
+With squared branches b(z) = z² − 1 and standardised inputs, a branch with k signed synapses s has expected output E[b] = (k − 1)·ρ̄, where ρ̄ is the mean signed pairwise correlation among its inputs. Given the budget, the best achievable per-branch signal is therefore
+
+  **B(k) = (k − 1)·ρ\*(k)**,
+
+where ρ\*(k) is the best mean correlation achievable among k inputs: a *clusterability curve* of the FFN-input correlation matrix. We estimate it greedily (signed cluster growth from every seed input) on the FFN inputs of a **dense reference model** trained on each corpus (`theory/clusterability.py`). The criterion makes two predictions:
+
+- **P1 (ranking):** loss over m follows B(64/m).
+- **P2 (magnitude):** the corpus with the largest B advantage of long over short branches shows the largest loss gap between m=16 and m=1.
+
+## Results
+
+Final validation bits/byte after 4000 steps (mean ± sd, number of seeds in brackets). Best m per corpus in bold. Rows in italics are the two criteria; for both, higher means "predicted better".
+
+{T_EN}
+
+**R1. The reversal is general.** On all three corpora the loss rises steadily as branches get shorter, and m=1–2 is best. The m=1 vs m=16 gap is {g_prose} (prose, p={p_prose}), {g_code} (code, p={p_code}) and {g_enw} (enwik8, p={p_enw}) bits/byte. m=1 and m=2 are statistically tied on code and enwik8. The capacity rule B_N, which ranks m=16 best, gets the order exactly backwards on every corpus.
+
+**R2. Clusterability predicts the ranking (P1 ✓), but the test is weak.** B(k) increases with k on every corpus, so it always predicts "longest branch is best". That matches R1, but any criterion that rewards long branches would.
+
+**R3. The magnitude prediction fails (P2 ✗).** Code has by far the most clusterable inputs (B(64) = {Bc}, against {Bp} for prose and {Be} for enwik8), yet it shows the *smallest* gap ({g_code}, against {g_prose} and {g_enw}).
+
+**R4. Whitening falsifies clusterability as the explanation.** We ZCA-whiten the FFN input online (running mean and covariance, inverse square root recomputed every 25 steps). That sets all input correlations to zero, so B(k) ≈ 0 for every k and clusterability predicts *no* preference between m. In fact the long-branch advantage survives: m=16 − m=1 = {g_white} bits/byte ({keep}% of the unwhitened gap; p={p_white}, n=2). Whitening also hurts every m by about 0.07–0.09 bits/byte.
+
+## Interpretation
+
+- **Practical rule:** with squared dendritic branches in a language model, use **a few long branches** (m=1–2). Do not use the Boolean capacity B_N to choose m.
+- **Why it works is still open.** Clustering correlated inputs onto a branch does happen (the alignment statistic in Part I §5.4), but R3 and R4 show it is *not* the main reason long branches win. A data-independent account fits R1–R4.
+- **Hypothesis: interaction coverage.** A squared branch computes z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ, so each branch contributes all k(k−1)/2 pairwise products of its inputs. With a fixed budget a neuron covers m·k(k−1)/2 pairs: **2016, 992, 480, 224 and 96** for m = 1, 2, 4, 8, 16. That count falls steeply with m, exactly like the loss, and it does not depend on input correlations, which is consistent with the whitening result. Testing it directly (for example by matching pair coverage across m, or by using a branch nonlinearity without cross terms) is the next experiment.
+- **Negative result, reported as such:** the clusterability criterion was designed in advance as this project's theoretical contribution. It passes the weak test (P1) and fails the two strong ones (P2, whitening).
+
+## Limitations
+
+Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size. The dense reference for B(k) is a single seed. The greedy estimate of ρ\*(k) is a lower bound. Whitening was tested on prose only.
+
+## Reproduce
+
+```bash
+.venv/bin/python runner.py theory/e13_msweep.json 1   # dense references + m-sweep on code / enwik8 / prose
+.venv/bin/python theory/clusterability.py             # B(k) from the dense references -> results/clusterability.json
+.venv/bin/python runner.py theory/e16_whiten.json 1   # whitening falsification test
+.venv/bin/python theory/build.py                      # regenerates this README
+```
+
+---
+
+## 繁體中文
+
+### 問題
+
+每個神經元有固定的突觸預算 s = m·k = 64，分成 m 條分支，每條 k 個突觸。Roy & Basu (2015) 用 Poirazi–Mel 容量 B_N(m)（神經元能實現的布林函數數量）來選 m。在我們的尺寸下，這個準則會選 **m=16**（16 條分支、每條 4 個突觸）。第一部分（[主 README](../README.zh-TW.md) §5.3）在一個語料上發現結果正好相反。第三部分要回答三件事：
+
+1. 這個「反轉」在不同語料上都成立嗎？
+2. 有沒有一個用資料算的準則，能在*訓練任何樹突模型之前*就預測最佳的 m？
+3. 如果能預測，它背後的解釋對不對？
+
+### 資料準則：可聚集度（clusterability）
+
+分支用平方非線性 b(z) = z² − 1，輸入經過標準化。一條有 k 個帶正負號突觸的分支，期望輸出是 E[b] = (k − 1)·ρ̄，其中 ρ̄ 是分支內輸入兩兩之間（帶號）相關係數的平均。在固定預算下，每條分支能達到的最佳訊號是
+
+  **B(k) = (k − 1)·ρ\*(k)**，
+
+其中 ρ\*(k) 是在 k 個輸入中能找到的最大平均相關，也就是 FFN 輸入相關矩陣的「可聚集度曲線」。我們用貪婪法估計它（從每個輸入出發，逐步加入帶號的輸入擴大群集）。資料來源是在每個語料上訓練的**稠密參考模型**的 FFN 輸入（`theory/clusterability.py`）。這個準則做出兩個預測：
+
+- **P1（排序）：** 不同 m 的損失排序會跟著 B(64/m) 走。
+- **P2（幅度）：** 長分支相對短分支的 B 優勢最大的語料，m=16 和 m=1 之間的損失差距也應該最大。
+
+### 結果
+
+表中是訓練 4000 步後的驗證集 bits/byte（平均 ± 標準差，括號內是 seed 數）。每個語料最好的 m 以粗體標示。斜體列是兩個準則的數值，數值越高代表「預測越好」。
+
+{T_ZH}
+
+**R1：反轉現象普遍成立。** 三個語料都是分支越短、損失越高，m=1–2 最好。m=1 和 m=16 的差距分別是：
+- prose：{g_prose}（p={p_prose}）；
+- code：{g_code}（p={p_code}）；
+- enwik8：{g_enw}（p={p_enw}）。
+
+在 code 和 enwik8 上，m=1 和 m=2 在統計上打平。容量準則 B_N 認為 m=16 最好，在每個語料上都把順序完全排反了。
+
+**R2：可聚集度預測對了排序（P1 ✓），但這個檢驗很弱。** 在每個語料上 B(k) 都隨 k 遞增，所以它永遠預測「分支越長越好」。這和 R1 相符，但任何偏好長分支的準則都會猜對。
+
+**R3：幅度預測失敗（P2 ✗）。** code 的輸入最容易聚集（B(64) = {Bc}；prose 是 {Bp}，enwik8 是 {Be}），但它的差距反而*最小*（{g_code}；另外兩個是 {g_prose} 和 {g_enw}）。
+
+**R4：白化實驗否證了可聚集度這個解釋。** 我們對 FFN 輸入做線上 ZCA 白化（追蹤平均和共變異數，每 25 步重新算一次逆平方根），讓輸入之間的相關全部變成零。這時每個 k 的 B(k) 都約等於 0，可聚集度預測「m 怎麼選都一樣」。實際上長分支的優勢仍然存在：m=16 − m=1 = {g_white} bits/byte，是未白化差距的 {keep}%（p={p_white}，n=2）。白化本身也讓每個 m 都變差約 0.07–0.09 bits/byte。
+
+### 解讀
+
+- **實用準則：** 在語言模型裡使用平方樹突分支時，用**少數幾條長分支**（m=1–2），不要用布林容量 B_N 來選 m。
+- **為什麼有效仍是未解問題。** 換線確實會把相關的輸入聚到同一條分支上（第一部分 §5.4 的對齊統計量），但 R3 和 R4 顯示，這*不是*長分支勝出的主要原因。能同時符合 R1–R4 的，是一個和資料無關的解釋。
+- **假說：交互作用覆蓋數。** 平方分支計算 z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ，所以每條分支會提供它所有輸入的 k(k−1)/2 個兩兩乘積。在固定預算下，一個神經元能覆蓋 m·k(k−1)/2 對輸入：m = 1、2、4、8、16 時分別是 **2016、992、480、224、96** 對。這個數字隨 m 急遽下降，趨勢和損失一致；而且它和輸入相關性無關，所以也符合白化實驗的結果。下一步是直接檢驗這個假說，例如讓不同 m 的配對覆蓋數相同，或改用沒有交叉項的分支非線性。
+- **如實回報的負面結果：** 可聚集度準則原本是事先設計、作為本專案理論貢獻的準則。它通過了弱檢驗（P1），但沒通過兩個強檢驗（P2 和白化實驗）。
+
+### 限制
+
+- 新的實驗每組只有 2 個 seed；prose m=1 和 enwik8 m=1 是 3 個。
+- 只測了一種模型尺寸。
+- 計算 B(k) 用的稠密參考模型只有 1 個 seed。
+- ρ\*(k) 的貪婪估計只是下界。
+- 白化實驗只在 prose 上做。

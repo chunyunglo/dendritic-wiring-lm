@@ -111,6 +111,7 @@ We define branch alignment a_j = s_jᵀ C s_j / k, where C is the correlation ma
 - At m=4 the within-neuron shuffle removes most of the excess ({a_rw4} → {a_sh4}). Rewiring therefore does not only select good inputs; it **places them on the same branch**. This is the clustering of correlated inputs on one dendrite that Roy & Basu describe, here measured directly.
 - Since a−1 ≈ (k−1)·ρ̄ (ρ̄ = mean signed correlation within a branch), the benefit of clustering is bounded by the branch length *k*. That explains §5.3: short branches have no room to cluster. B_N counts memorisation capacity, whereas LM generalisation depends on pooling *correlated* features under one nonlinearity.
 - Even fixed wiring rises to a={a_fix1}: the upstream attention/embedding layers adapt the representation to the random wiring (co-adaptation).
+- **Update (Part III):** a whitening control weakens the explanation in the first bullet. With decorrelated FFN inputs, about 3/4 of the long-branch advantage remains, so clustering is real but not its main cause. See [theory/README.md](theory/README.md).
 
 ### 5.5 Training dynamics: a critical period
 
@@ -147,14 +148,19 @@ Scaling the budget with k helps slightly (Welch p={rate_p} vs the default, not s
 
 **Next steps.** ≥5 seeds with confidence intervals; 3+ model sizes up to ~100M parameters on a real GPU; add CHT and ternary baselines; make the down-projection binary as well; run DSP-FFN on actual neuromorphic hardware or an FPGA.
 
-## 7. Part II: spiking and local learning (in progress)
+## 7. Follow-up parts
 
-This report is about an ANN whose rewiring fitness uses backprop. [Part II (`snn/`)](snn/README.md) moves closer to the original paper by replacing the fitness with **local rules** and the soma with **LIF spiking neurons** (enwik8 S, 3 seeds):
+### Part II: spiking and local learning
+
+This report is about an ANN whose rewiring fitness uses backprop. [Part II (`snn/`)](snn/README.md) moves closer to the original paper by replacing the fitness with **local rules** and the soma with **LIF spiking neurons** (enwik8 S, 5 seeds for the spiking runs):
 - In the ANN, no local rule (Hebbian, R-STDP, three-factor with broadcast error) beats fixed wiring. Rewiring only helps with an accurate fitness.
-- With spiking somas, learned 1-bit wiring beats real weights on the same sparse graph (p=0.004). The local three-factor rule improves on fixed wiring (p=0.051) and matches real weights trained by backprop (p=0.20).
-- The spiking binary FFN is multiplication-free, at an estimated 0.29× the FFN energy of a dense ANN (the ANN version of Part I: 1.10×), for a cost of about 0.16 bits/byte.
+- With spiking somas, learned 1-bit wiring beats real weights on the same sparse graph (p=0.030), and this holds at every number of time steps T=1–16. The local three-factor rule improves on fixed wiring (p=0.014) and comes close to real weights trained by backprop (p=0.061).
+- The spiking binary FFN is multiplication-free, at an estimated 0.29× the FFN energy of a dense ANN (the ANN version of Part I: 1.10×), for a cost of about 0.15 bits/byte.
+- In a **fully spiking** Transformer, softmax-free spiking attention fails at causal LM (only bigram–trigram context). Multi-scale causal decay fixes most of it. See [snn/README.md](snn/README.md) §Stage 4.
 
-Details: [snn/README.md](snn/README.md).
+### Part III: how long should a dendritic branch be?
+
+[Part III (`theory/`)](theory/README.md) tests §5.3 on three corpora (prose, Python code, enwik8). Few long branches win everywhere (m=1–2; the m=16 chosen by the capacity rule is worst on every corpus). A data criterion designed in advance, *clusterability* B(k) = (k−1)ρ\*(k), predicts the ranking but fails a magnitude test. It is falsified as the explanation by a whitening control: with decorrelated inputs, about 3/4 of the long-branch advantage remains. A data-independent hypothesis, *pairwise-interaction coverage* m·k(k−1)/2, fits all observations and is left for a direct test.
 
 ## 8. Reproducibility
 

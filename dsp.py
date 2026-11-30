@@ -300,18 +300,30 @@ class SpikingBlock(nn.Module):
     """Fully spike-driven Transformer block (time-major, T steps). Every linear layer receives ternary spikes
     (accumulate-only); attention is softmax-free spiking self-attention (Spikformer-style) with a causal mask;
     the residual stream stays real-valued (membrane-shortcut style) and receives the T-step mean."""
-    def __init__(s, d, nh, ffn, T, lam):
-        super().__init__(); s.nh, s.T, s.lam = nh, T, lam
+    def __init__(s, d, nh, ffn, T, lam, norm=None):
+        super().__init__(); s.nh, s.T, s.lam, s.norm = nh, T, lam, norm
         s.ln1, s.ln2 = nn.LayerNorm(d), nn.LayerNorm(d); s.ffn = ffn
         s.q, s.k, s.v, s.o = (nn.Linear(d, d) for _ in range(4)); s.rates = {}
+        s.real_attn = SDPAttn(d, nh) if norm == "real_attn" else None     # ablation: real softmax attention
     def enc(s, x): return lif_seq(x.unsqueeze(0).expand(s.T, *x.shape), s.lam)
     def forward(s, h, mask):
         T, (B, L, D) = s.T, h.shape; dh = D // s.nh
+        if s.real_attn is not None:
+            h = h + s.real_attn(s.ln1(h)); X2 = s.enc(s.ln2(h))
+            h = h + s.ffn(X2, time_major=True).mean(0); s.rates = {"ffn_in": X2.detach().abs().mean()}
+            return h
         X = s.enc(s.ln1(h))
         heads = lambda t: t.view(T, B, L, s.nh, dh).transpose(2, 3)
         q, k, v = (heads(lif_seq(f(X), s.lam)) for f in (s.q, s.k, s.v))
         A = (q @ k.transpose(-1, -2)) * (dh ** -0.5) * (~mask).to(q.dtype)     # softmax-free, causal
-        Y = lif_seq((A @ v).transpose(2, 3).reshape(T, B, L, D), s.lam)
+        if s.norm == "decay":         # multi-scale causal decay gamma_h^(i-j) per head (RetNet-style), no softmax
+            g = 1 - 2.0 ** -torch.arange(1, s.nh + 1, device=A.device, dtype=A.dtype)          # 0.5, 0.75, 0.875, ...
+            i = torch.arange(L, device=A.device, dtype=A.dtype); dist = (i[:, None] - i[None, :]).clamp(min=0)
+            A = A * g.view(1, 1, -1, 1, 1) ** dist
+        AV = A @ v
+        if s.norm == "causal":        # causal mean instead of sum: keeps the attention current O(1) at every position
+            AV = AV / torch.arange(1, L + 1, device=AV.device, dtype=AV.dtype).view(1, 1, 1, L, 1)
+        Y = lif_seq(AV.transpose(2, 3).reshape(T, B, L, D), s.lam)
         h = h + s.o(Y).mean(0)
         X2 = s.enc(s.ln2(h))
         h = h + s.ffn(X2, time_major=True).mean(0)
@@ -344,7 +356,7 @@ class LM(nn.Module):
                                 fitness=cfg.get("fitness", "grad"), V=cfg.get("V", len(VOCAB)),
                                 spiking=cfg.get("spiking"), whiten=cfg.get("whiten", False))
         fs = cfg.get("full_spike")
-        s.blocks = nn.ModuleList([SpikingBlock(d, cfg["nh"], mk(l), fs["T"], fs["lam"]) if fs else
+        s.blocks = nn.ModuleList([SpikingBlock(d, cfg["nh"], mk(l), fs["T"], fs["lam"], fs.get("norm")) if fs else
                                   Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
         s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, V)
         s.register_buffer("mask", torch.triu(torch.ones(s.ctx, s.ctx, dtype=torch.bool), 1))

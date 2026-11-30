@@ -47,3 +47,28 @@ for lab, p in [(T["a_grad"], "e7_S_ours"), (T["s_grad"], "e11_S_spk_grad"), (T["
     print(f"| {lab} | {fmt(p)} | {rate(p) if 'spk' in p else '–'} |")
 print("\n### Energy (FFN only, per token, 45 nm)\n")
 print(energy.table())
+
+# ---- Stage 3: number of time steps T (direction B) ----
+H3 = {"en": ("T", "wiring (surrogate-gradient rewiring)", "real weights (fixed sparse graph)", "wiring advantage", "spike rate (wiring / weights)"),
+      "zh": ("T", "學接線（代理梯度換線）", "學實數權重（固定稀疏圖）", "接線優勢", "放電率（接線／權重）")}[LANG]
+print(f"\n### Stage 3\n\n| {' | '.join(H3)} |\n|---|---|---|---|---|")
+for t in (1, 2, 4, 8, 16):
+    g, w = (f"e11_S_spk_grad", "e11_S_spk_learnw") if t == 4 else (f"e14_T{t}_grad", f"e14_T{t}_learnw")
+    a, b = vals(g), vals(w)
+    print(f"| {t} | {fmt(g)} | {fmt(w)} | {st.mean(b) - st.mean(a):+.3f} | {rate(g)} / {rate(w)} |")
+
+# ---- Stage 4: fully spiking Transformer (direction C) ----
+def lrates(prefix):
+    rs = [json.load(open(f))["layer_rates"][-1] for f in glob.glob(f"results/{prefix}_s*.json")]
+    return {k: st.mean(r[k] for r in rs) for k in rs[0]} if rs else {}
+H4 = {"en": ("Attention", "FFN learning", "bits/byte", "attn-output spike rate"),
+      "zh": ("Attention", "FFN 學習方式", "bits/byte", "attention 輸出放電率")}[LANG]
+N4 = {"en": dict(sum="spiking, plain causal sum", dec="spiking, multi-scale decay", g="rewired binary wiring", w="real weights", f="fixed binary wiring"),
+      "zh": dict(sum="脈衝，單純因果加總", dec="脈衝，多尺度衰減", g="換線二值接線", w="實數權重", f="固定二值接線")}[LANG]
+print(f"\n### Stage 4\n\n| {' | '.join(H4)} |\n|---|---|---|---|")
+for ak, pre in (("sum", "e15_full"), ("dec", "e17_decay")):
+    for fk, suf in (("g", "grad"), ("w", "learnw"), ("f", "fixed")):
+        p = f"{pre}_{suf}"
+        if vals(p): print(f"| {N4[ak]} | {N4[fk]} | {fmt(p)} | {lrates(p).get('attn', float('nan')):.2f} |")
+print(f"\n### {'Energy, whole blocks (projections + FFN), 45 nm' if LANG == 'en' else '能耗：整個 block（投影層 + FFN），45 nm'}\n")
+print(energy.full_table())

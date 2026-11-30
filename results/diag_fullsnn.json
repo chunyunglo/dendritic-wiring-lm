@@ -1,0 +1,6 @@
+{"note": "Diagnostics for the failed e15 full SNN (seed 0, enwik8 val bits/byte; debug runs not kept).",
+ "e15_spiking_attn": {"1000": 3.603, "2000": 3.516, "4000": 3.450},
+ "causal_mean_norm": {"500": 3.769, "1000": 3.704},
+ "real_softmax_attn_spiking_ffn": {"1000": 2.919, "2000": 2.751},
+ "decayed_spiking_attn": {"1000": 3.055, "2000": 2.959},
+ "ngram_val_bpc": {"bigram": 3.889, "trigram": 3.113}}

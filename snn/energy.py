@@ -44,3 +44,34 @@ def table(d=128, L=2):
 
 if __name__ == "__main__":
     print(table())
+
+
+def layer_rates(prefix):
+    rs = [json.load(open(f))["layer_rates"][-1] for f in glob.glob(f"results/{prefix}_s*.json")]
+    return {k: st.mean(r[k] for r in rs) for k in rs[0]} if rs else None
+
+
+def block_energy(d=128, H=256, k=64, L=2, T=4, rates=None, ffn_rate=None):
+    """Projections (q,k,v,o) + FFN of every block, per token. ANN reference: real MACs everywhere
+    (4d^2 projections, dense FFN H=d). Fully spiking: every projection is driven by ternary spikes over T steps,
+    so it costs (spike rate) * T * fan-out ACs; the dendritic first layer is driven by input spikes the same way.
+    Attention scores (q.k, A.v) and embeddings/head are excluded (see text)."""
+    if rates is None:
+        mac = L * (4 * d * d + 2 * d * d); return mac, 0, mac * E_MAC / 1e3
+    r = rates
+    ac = (3 * r["in"] + r["attn"]) * T * d * d + r["ffn_in"] * T * H * k + H * T + ffn_rate * T * H * d
+    return 0, L * ac, L * ac * E_AC / 1e3
+
+
+def full_table():
+    rows = [("ANN reference: real attention projections + dense FFN (H=d)", None, None)]
+    for lab, p in (("Fully spiking, decayed attention, rewired binary FFN", "e17_decay_grad"),
+                   ("Fully spiking, decayed attention, fixed binary FFN", "e17_decay_fixed")):
+        lr = layer_rates(p); fr = spike_rate(p)
+        if lr: rows.append((lab, lr, fr))
+    out = ["| model (projections + FFN, 2 layers) | MACs / token | ACs / token | energy / token (nJ) | vs ANN |", "|---|---|---|---|---|"]
+    base = block_energy()[2]
+    for lab, lr, fr in rows:
+        mac, ac, e = block_energy(rates=lr, ffn_rate=fr)
+        out.append(f"| {lab} | {mac:,.0f} | {ac:,.0f} | {e:.1f} | {e / base:.2f}× |")
+    return "\n".join(out)

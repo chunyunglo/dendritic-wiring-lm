@@ -1,0 +1,76 @@
+"""Regenerate theory/README.md (Part III: how long should a dendritic branch be?) from results/*.json."""
+import glob, json, os, statistics as st, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def welch(a, b):
+    """Two-sided Welch t-test (no scipy): returns t, df, p. p via numerical integration of the t density."""
+    import math
+    ma, mb = st.mean(a), st.mean(b); va, vb = st.variance(a) / len(a), st.variance(b) / len(b)
+    t = (ma - mb) / math.sqrt(va + vb)
+    df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
+    c = math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2)) / math.sqrt(df * math.pi)
+    f = lambda x: c * (1 + x * x / df) ** (-(df + 1) / 2)
+    n, hi = 20000, abs(t); h = hi / n                     # P(|T|>|t|) = 1 - 2*int_0^|t| f
+    area = h / 3 * (f(0) + f(hi) + sum((4 if i % 2 else 2) * f(i * h) for i in range(1, n)))
+    return t, df, max(0.0, 1 - 2 * area)
+
+MS = (1, 2, 4, 8, 16)
+SRC = {  # corpus -> m -> result prefix (same model/budget: d=128, H=256, s=m*k=64 synapses per neuron)
+    "prose": {1: "e4_m1_rw", 2: "e13_prose_m2", 4: "e4_m4_rw", 8: "e4_m8_rw", 16: "e4_m16_rw"},
+    "code": {m: f"e13_code_m{m}" for m in MS},
+    "enwik8": {1: "e7_S_ours", **{m: f"e13_enwik8_m{m}" for m in MS[1:]}},
+}
+KEY = {"prose": "prose", "code": "code", "enwik8": "enwik8"}
+WHITE = {1: "e16_white_m1", 4: "e16_white_m4", 16: "e16_white_m16"}
+
+
+def vals(p, key):
+    return [json.load(open(f))["curve"][-1][key] for f in sorted(glob.glob(f"results/{p}_s*.json"))]
+
+
+def fmt(v):
+    return "–" if not v else f"{st.mean(v):.3f}" + (f" ± {st.stdev(v):.3f}" if len(v) > 1 else "") + f" ({len(v)})"
+
+
+def poirazi_BN(m, s=64, d=128):
+    """Poirazi & Mel (2001) capacity count B_N = log2 C(C(k+d-1, k) + m - 1, m), k = s/m (as in Roy & Basu)."""
+    from math import comb, log2
+    k = s // m; n = comb(k + d - 1, k)
+    return sum(log2(n + i) for i in range(m)) - sum(log2(i) for i in range(1, m + 1))
+
+
+C = json.load(open("results/clusterability.json"))
+best = {c: min(MS, key=lambda m: st.mean(vals(SRC[c][m], KEY[c]))) for c in SRC}
+gap = {c: st.mean(vals(SRC[c][16], KEY[c])) - st.mean(vals(SRC[c][1], KEY[c])) for c in SRC}
+gapw = st.mean(vals(WHITE[16], "prose")) - st.mean(vals(WHITE[1], "prose"))
+p116 = {c: welch(vals(SRC[c][1], KEY[c]), vals(SRC[c][16], KEY[c]))[2] for c in SRC}
+pw = welch(vals(WHITE[1], "prose"), vals(WHITE[16], "prose"))[2]
+dense = {c: vals(f"e13_dense_{c}", KEY[c]) for c in SRC}
+
+
+def table(lang):
+    h = ("Corpus", "m (branches × synapses)") if lang == "en" else ("語料", "m（分支數 × 每支突觸數）")
+    out = [f"| {h[0]} | " + " | ".join(f"m={m} ({m}×{64 // m})" for m in MS) + " | dense FFN |", "|---" * 7 + "|"]
+    for c in SRC:
+        out.append(f"| {c} | " + " | ".join(("**" + fmt(vals(SRC[c][m], KEY[c])) + "**") if m == best[c] else fmt(vals(SRC[c][m], KEY[c]))
+                                          for m in MS) + f" | {fmt(dense[c])} |")
+    out.append(f"| prose, ZCA-whitened | " + " | ".join(fmt(vals(WHITE[m], "prose")) if m in WHITE else "–" for m in MS) + " | – |")
+    bn = [poirazi_BN(m) for m in MS]
+    out.append(("| *Poirazi–Mel capacity B_N (bits)* | " if lang == "en" else "| *Poirazi–Mel 容量 B_N（bits）* | ")
+               + " | ".join(f"*{b:.0f}*" for b in bn) + " | |")
+    for c in SRC:
+        out.append(f"| *clusterability B(64/m), {c}* | " + " | ".join(f"*{C[c]['pred'][str(m)]:.2f}*" for m in MS) + " | |")
+    return "\n".join(out)
+
+
+def f3(x): return f"{x:.3f}"
+
+
+S = dict(T_EN=table("en"), T_ZH=table("zh"), g_prose=f3(gap["prose"]), g_code=f3(gap["code"]), g_enw=f3(gap["enwik8"]),
+         g_white=f3(gapw), keep=f"{100 * gapw / gap['prose']:.0f}", p_white=f"{pw:.2f}",
+         p_prose=f"{p116['prose']:.3f}", p_code=f"{p116['code']:.3f}", p_enw=f"{p116['enwik8']:.3f}",
+         Bc=f"{C['code']['pred']['1']:.1f}", Bp=f"{C['prose']['pred']['1']:.1f}", Be=f"{C['enwik8']['pred']['1']:.1f}")
+tmpl = open("theory/README.tmpl.md").read()
+for k, v in S.items(): tmpl = tmpl.replace("{" + k + "}", v)
+open("theory/README.md", "w").write(tmpl); print("wrote theory/README.md")
