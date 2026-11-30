@@ -74,3 +74,43 @@ S = dict(T_EN=table("en"), T_ZH=table("zh"), g_prose=f3(gap["prose"]), g_code=f3
 tmpl = open("theory/README.tmpl.md").read()
 for k, v in S.items(): tmpl = tmpl.replace("{" + k + "}", v)
 open("theory/README.md", "w").write(tmpl); print("wrote theory/README.md")
+
+# ---- R5: pair-coverage test (e18) ----
+PTS = {(1, 64): "e4_m1_rw", (2, 32): "e13_prose_m2", (4, 16): "e4_m4_rw", (8, 8): "e4_m8_rw", (16, 4): "e4_m16_rw",
+       **{(m, k): f"e18_m{m}k{k}" for m, k in [(1, 16), (2, 16), (1, 32), (4, 32), (16, 16)]}}
+
+
+def r2(feats):
+    import numpy as np
+    rows = list(PTS.items()); y = np.array([st.mean(vals(p, "prose")) for _, p in rows])
+    A = np.column_stack([np.ones(len(y))] + [[f(m, k) for (m, k), _ in rows] for f in feats])
+    b, *_ = np.linalg.lstsq(A, y, rcond=None); r = y - A @ b
+    return 1 - (r @ r) / ((y - y.mean()) @ (y - y.mean()))
+
+
+from math import log2
+lp, ls, lm, lk = (lambda m, k: log2(m * k * (k - 1) / 2)), (lambda m, k: log2(m * k)), (lambda m, k: log2(m)), (lambda m, k: log2(k))
+R2 = dict(r2_pairs=r2([lp]), r2_syn=r2([ls]), r2_k=r2([lk]), r2_m=r2([lm]), r2_mk=r2([lm, lk]))
+
+
+def ptable(lang):
+    h = ("| m | k | pairs m·k(k−1)/2 | synapses m·k | bits/char (seeds) |" if lang == "en" else
+         "| m | k | 配對數 m·k(k−1)/2 | 突觸數 m·k | bits/char（seed 數） |")
+    out = [h, "|---|---|---|---|---|"]
+    for (m, k), p in sorted(PTS.items(), key=lambda x: (x[0][0] * x[0][1] * (x[0][1] - 1), x[0][0])):
+        new = p.startswith("e18")
+        out.append(f"| {m} | {k} | {m * k * (k - 1) // 2} | {m * k} | {fmt(vals(p, 'prose'))}{' †' if new else ''} |")
+    return "\n".join(out)
+
+
+def pv(a, b): return f"{welch(vals(a, 'prose'), vals(b, 'prose'))[2]:.3f}"
+
+
+s = open("theory/README.md").read()
+rep = dict(P_EN=ptable("en"), P_ZH=ptable("zh"), **{k: f"{v:.2f}" for k, v in R2.items()},
+           p_1_16=pv("e18_m1k16", "e4_m16_rw"), p_1_32=pv("e18_m1k32", "e4_m4_rw"), p_16_16=pv("e18_m16k16", "e4_m1_rw"),
+           l_1_16=f"{st.mean(vals('e18_m1k16', 'prose')):.3f}", l_16_4=f"{st.mean(vals('e4_m16_rw', 'prose')):.3f}",
+           l_16_16=f"{st.mean(vals('e18_m16k16', 'prose')):.3f}", l_1_64=f"{st.mean(vals('e4_m1_rw', 'prose')):.3f}",
+           l_4_32=f"{st.mean(vals('e18_m4k32', 'prose')):.3f}")
+for k, v in rep.items(): s = s.replace("{" + k + "}", v)
+open("theory/README.md", "w").write(s); print("filled R5")

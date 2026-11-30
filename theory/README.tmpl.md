@@ -1,6 +1,6 @@
 # Part III · How long should a dendritic branch be? / 第三部分：樹突分支該多長？
 
-*Technical report, Part III · 2026-12-01 · 2-layer d=128 model, H=256 neurons, s=64 binary synapses per neuron, 3 corpora*
+*Technical report, Part III · 2026-12-01 (R5 added the same day) · 2-layer d=128 model, H=256 neurons, s=64 binary synapses per neuron, 3 corpora*
 
 **English** · [繁體中文](#繁體中文)
 
@@ -40,13 +40,27 @@ Final validation bits/byte after 4000 steps (mean ± sd, number of seeds in brac
 ## Interpretation
 
 - **Practical rule:** with squared dendritic branches in a language model, use **a few long branches** (m=1–2). Do not use the Boolean capacity B_N to choose m.
-- **Why it works is still open.** Clustering correlated inputs onto a branch does happen (the alignment statistic in Part I §5.4), but R3 and R4 show it is *not* the main reason long branches win. A data-independent account fits R1–R4.
-- **Hypothesis: interaction coverage.** A squared branch computes z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ, so each branch contributes all k(k−1)/2 pairwise products of its inputs. With a fixed budget a neuron covers m·k(k−1)/2 pairs: **2016, 992, 480, 224 and 96** for m = 1, 2, 4, 8, 16. That count falls steeply with m, exactly like the loss, and it does not depend on input correlations, which is consistent with the whitening result. Testing it directly (for example by matching pair coverage across m, or by using a branch nonlinearity without cross terms) is the next experiment.
+- **Hypothesis 1, clustering, falsified.** Clustering correlated inputs onto a branch does happen (the alignment statistic in Part I §5.4), but R3 and R4 show it is *not* the main reason long branches win.
+- **Hypothesis 2, interaction coverage, tested and falsified (R5 below).** A squared branch computes z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ, so a neuron covers m·k(k−1)/2 input pairs (2016 … 96 for m = 1 … 16 at s=64). That account is data-independent and fits R1–R4, so we tested it directly.
 - **Negative result, reported as such:** the clusterability criterion was designed in advance as this project's theoretical contribution. It passes the weak test (P1) and fails the two strong ones (P2, whitening).
+
+## R5. Decoupling branch count, branch length, pair coverage and synapse count
+
+We added five (m, k) configurations off the s=64 line, chosen so that pairs of configurations have **matched pair coverage but 2–4× different synapse counts** (prose, 2 seeds each; † = new).
+
+{P_EN}
+
+- **Pair coverage does not explain the loss.** At matched coverage the results differ strongly. m=1, k=16 (16 synapses, 120 pairs) reaches **{l_1_16}**, far better than m=16, k=4 (64 synapses, 96 pairs; {l_16_4}; p={p_1_16}). m=16, k=16 (256 synapses, 1920 pairs) reaches {l_16_16}, much worse than m=1, k=64 (64 synapses, 2016 pairs; {l_1_64}; p={p_16_16}, n=2 vs 3).
+- **Synapse count does not explain it either.** Neurons with 4× *more* synapses can be worse.
+- **The number of branches m does.** Single-predictor fits to the 10 configurations: R² = {r2_m} for log m, {r2_k} for log k, {r2_syn} for log synapses and {r2_pairs} for log pairs (m and k together: {r2_mk}). At fixed m, longer branches help only a little (m=1: 16 → 64 synapses gains about 0.012). Adding branches costs a lot, whatever their length.
+
+**Revised conclusion.** What hurts is having **many branches whose outputs are averaged** at the soma, not having short branches or few synapses. The practical rule gets sharper: a dendritic neuron in this LM should have one (or very few) long nonlinear branch. A single 16-synapse branch beats the 64-synapse, 16-branch design that the capacity criterion recommends.
+
+**Candidate mechanism (untested, stated as a prediction).** A squared branch output z²−1 is heavy-tailed (for Gaussian z it is a shifted χ²₁ with excess kurtosis 12), so a single-branch neuron is *selective*: it fires strongly for a few inputs. The soma averages m branch outputs; if they are roughly independent, the excess kurtosis falls as 12/m and the neuron input approaches a Gaussian (central limit theorem). The learnable per-neuron gain can rescale it but cannot restore the shape. Predictions: (i) soma-input kurtosis falls roughly as 1/m in trained models; (ii) replacing the mean over branches with a max, or applying a soma nonlinearity to each branch before pooling, should remove most of the m-penalty.
 
 ## Limitations
 
-Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size. The dense reference for B(k) is a single seed. The greedy estimate of ρ\*(k) is a lower bound. Whitening was tested on prose only.
+Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size. The dense reference for B(k) is a single seed. The greedy estimate of ρ\*(k) is a lower bound. Whitening and R5 were tested on prose only.
 
 ## Reproduce
 
@@ -54,6 +68,7 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 .venv/bin/python runner.py theory/e13_msweep.json 1   # dense references + m-sweep on code / enwik8 / prose
 .venv/bin/python theory/clusterability.py             # B(k) from the dense references -> results/clusterability.json
 .venv/bin/python runner.py theory/e16_whiten.json 1   # whitening falsification test
+.venv/bin/python runner.py theory/e18_pairs.json 1    # R5: matched pair coverage, different synapse counts
 .venv/bin/python theory/build.py                      # regenerates this README
 ```
 
@@ -102,9 +117,24 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 ### 解讀
 
 - **實用準則：** 在語言模型裡使用平方樹突分支時，用**少數幾條長分支**（m=1–2），不要用布林容量 B_N 來選 m。
-- **為什麼有效仍是未解問題。** 換線確實會把相關的輸入聚到同一條分支上（第一部分 §5.4 的對齊統計量），但 R3 和 R4 顯示，這*不是*長分支勝出的主要原因。能同時符合 R1–R4 的，是一個和資料無關的解釋。
-- **假說：交互作用覆蓋數。** 平方分支計算 z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ，所以每條分支會提供它所有輸入的 k(k−1)/2 個兩兩乘積。在固定預算下，一個神經元能覆蓋 m·k(k−1)/2 對輸入：m = 1、2、4、8、16 時分別是 **2016、992、480、224、96** 對。這個數字隨 m 急遽下降，趨勢和損失一致；而且它和輸入相關性無關，所以也符合白化實驗的結果。下一步是直接檢驗這個假說，例如讓不同 m 的配對覆蓋數相同，或改用沒有交叉項的分支非線性。
+- **假說 2：交互作用覆蓋數，已檢驗並被否證（見下方 R5）。** 平方分支計算 z² = Σᵢ xᵢ² + 2 Σ_{i<j} sᵢsⱼ xᵢxⱼ，所以一個神經元能覆蓋 m·k(k−1)/2 對輸入（s=64 時，m = 1 到 16 分別是 2016 到 96 對）。這個解釋和資料無關，也符合 R1–R4，所以我們直接檢驗它。
 - **如實回報的負面結果：** 可聚集度準則原本是事先設計、作為本專案理論貢獻的準則。它通過了弱檢驗（P1），但沒通過兩個強檢驗（P2 和白化實驗）。
+
+### R5：把分支數、分支長度、配對數和突觸數拆開
+
+我們在 s=64 之外加了五種 (m, k) 設定，刻意讓幾組設定的**配對覆蓋數相同，但突觸數相差 2–4 倍**（prose，各 2 個 seed；† 是新的實驗）。
+
+{P_ZH}
+
+- **配對覆蓋數解釋不了損失。** 覆蓋數相同時，結果差很多：
+  - m=1、k=16（16 個突觸、120 對）達到 **{l_1_16}**，遠勝 m=16、k=4（64 個突觸、96 對；{l_16_4}；p={p_1_16}）；
+  - m=16、k=16（256 個突觸、1920 對）只有 {l_16_16}，遠差於 m=1、k=64（64 個突觸、2016 對；{l_1_64}；p={p_16_16}，n=2 對 3）。
+- **突觸數也解釋不了。** 突觸多 4 倍的神經元反而可能更差。
+- **能解釋的是分支數 m。** 用單一變數擬合這 10 種設定：log m 的 R² = {r2_m}，log k 是 {r2_k}，log 突觸數是 {r2_syn}，log 配對數是 {r2_pairs}（m 和 k 一起：{r2_mk}）。固定 m 時，分支加長只有小幅幫助（m=1 時從 16 個突觸加到 64 個，只進步約 0.012）；但多加分支，不管多長，代價都很大。
+
+**修正後的結論。** 真正有害的是**很多條分支、在細胞體被平均**，而不是分支短或突觸少。實用準則因此更明確：這個語言模型中的樹突神經元應該只有一條（或極少數幾條）長的非線性分支。一條只有 16 個突觸的分支，就勝過容量準則推薦、有 64 個突觸的 16 分支設計。
+
+**候選機制（尚未檢驗，以預測的形式寫出）。** 平方分支的輸出 z²−1 是重尾分布（z 為高斯時，它是平移後的 χ²₁，超額峰度 12），所以只有一條分支的神經元很*有選擇性*：只對少數輸入強烈反應。細胞體把 m 條分支的輸出平均；如果它們大致獨立，超額峰度會降到 12/m，神經元的輸入趨近高斯分布（中央極限定理）。每個神經元可學的增益只能調整尺度，無法恢復分布的形狀。可檢驗的預測：(i) 訓練後模型的細胞體輸入峰度約隨 1/m 下降；(ii) 把「對分支取平均」改成取最大值，或在合併前先對每條分支套用細胞體非線性，應該能消除大部分的 m 懲罰。
 
 ### 限制
 
@@ -112,4 +142,4 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 - 只測了一種模型尺寸。
 - 計算 B(k) 用的稠密參考模型只有 1 個 seed。
 - ρ\*(k) 的貪婪估計只是下界。
-- 白化實驗只在 prose 上做。
+- 白化實驗和 R5 只在 prose 上做。
