@@ -78,6 +78,17 @@ def lif(I, T, lam):
     return r / T, psi / T
 
 
+def lif_seq(I, lam):
+    """Bipolar (ternary) LIF over a time-major input current I (T, ...): spike +1 if v>1, -1 if v<-1,
+    soft reset; ternary spikes keep the sign information (cf. SpikeLM) and stay accumulate-only."""
+    v = torch.zeros_like(I[0]); out = []
+    for t in range(I.shape[0]):
+        v = lam * v + I[t]
+        sp = SpikeFn.apply(v - 1.0) - SpikeFn.apply(-v - 1.0)
+        v = v - sp; out.append(sp)
+    return torch.stack(out)
+
+
 class DendriticFFN(nn.Module):
     """H neurons x m branches x k binary synapses, then dense down-projection."""
     def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None):
@@ -107,10 +118,17 @@ class DendriticFFN(nn.Module):
         W = torch.zeros(s.d, s.H * s.m, device=s.idx.device, dtype=vals.dtype)
         return W.index_put((s.idx.reshape(-1), s.col.reshape(-1)), vals.reshape(-1), accumulate=True)
 
-    def forward(s, x):
+    def forward(s, x, time_major=False):
         W = s.build_W()
         if s.training and not s.learn_w and s.fitness == "grad":
             W.requires_grad_(True); W.retain_grad(); s.W = W
+        if time_major:                                              # fully spiking path: x = ternary spikes (T, ..., d)
+            z = (x @ W) / math.sqrt(s.k * 0.25)                     # x_thr matched to a ~25% spike density
+            b = z * z - 1.0 if s.branch == "square" else z
+            pre = s.gain * b.view(*b.shape[:-1], s.H, s.m).mean(-1) + s.bias
+            sp = lif_seq(pre, s.spiking["lam"])                     # LIF soma integrates across the T steps
+            s.spike_rate = sp.detach().abs().mean()
+            return s.down(sp)                                        # (T, ..., d): spike-driven down-projection
         z = (x @ W) / math.sqrt(s.k)                              # (.., H*m) branch input
         if s.branch == "square": b = z * z - 1.0                   # b(z)=z^2/x_thr, x_thr=E[z^2]=1
         elif s.branch == "relu": b = F.relu(z)
@@ -264,6 +282,29 @@ class SDPAttn(nn.Module):
         return s.o(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, D))
 
 
+class SpikingBlock(nn.Module):
+    """Fully spike-driven Transformer block (time-major, T steps). Every linear layer receives ternary spikes
+    (accumulate-only); attention is softmax-free spiking self-attention (Spikformer-style) with a causal mask;
+    the residual stream stays real-valued (membrane-shortcut style) and receives the T-step mean."""
+    def __init__(s, d, nh, ffn, T, lam):
+        super().__init__(); s.nh, s.T, s.lam = nh, T, lam
+        s.ln1, s.ln2 = nn.LayerNorm(d), nn.LayerNorm(d); s.ffn = ffn
+        s.q, s.k, s.v, s.o = (nn.Linear(d, d) for _ in range(4)); s.rates = {}
+    def enc(s, x): return lif_seq(x.unsqueeze(0).expand(s.T, *x.shape), s.lam)
+    def forward(s, h, mask):
+        T, (B, L, D) = s.T, h.shape; dh = D // s.nh
+        X = s.enc(s.ln1(h))
+        heads = lambda t: t.view(T, B, L, s.nh, dh).transpose(2, 3)
+        q, k, v = (heads(lif_seq(f(X), s.lam)) for f in (s.q, s.k, s.v))
+        A = (q @ k.transpose(-1, -2)) * (dh ** -0.5) * (~mask).to(q.dtype)     # softmax-free, causal
+        Y = lif_seq((A @ v).transpose(2, 3).reshape(T, B, L, D), s.lam)
+        h = h + s.o(Y).mean(0)
+        X2 = s.enc(s.ln2(h))
+        h = h + s.ffn(X2, time_major=True).mean(0)
+        s.rates = {k_: t.detach().abs().mean() for k_, t in [("in", X), ("q", q), ("k", k), ("v", v), ("attn", Y), ("ffn_in", X2)]}
+        return h
+
+
 class Block(nn.Module):
     def __init__(s, d, nh, ffn, attn="mha"):
         super().__init__(); s.ln1, s.ln2 = nn.LayerNorm(d), nn.LayerNorm(d); s.kind = attn
@@ -288,7 +329,9 @@ class LM(nn.Module):
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l,
                                 fitness=cfg.get("fitness", "grad"), V=cfg.get("V", len(VOCAB)),
                                 spiking=cfg.get("spiking"))
-        s.blocks = nn.ModuleList([Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
+        fs = cfg.get("full_spike")
+        s.blocks = nn.ModuleList([SpikingBlock(d, cfg["nh"], mk(l), fs["T"], fs["lam"]) if fs else
+                                  Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
         s.lnf = nn.LayerNorm(d); s.head = nn.Linear(d, V)
         s.register_buffer("mask", torch.triu(torch.ones(s.ctx, s.ctx, dtype=torch.bool), 1))
     def forward(s, x):
@@ -360,6 +403,9 @@ def run(cfg):
             if step % cfg["eval_every"] == 0 or step == total:
                 ev = {c: evaluate(model, corpora[c][1], cfg["ctx"], dev) for c in cfg.get("eval_on", [corpus])}
                 rates = [b.ffn.spike_rate.item() for b in model.blocks if getattr(b.ffn, "spike_rate", None) is not None]
+                br = {k_: sum(b.rates[k_].item() for b in model.blocks) / len(model.blocks)
+                      for k_ in getattr(model.blocks[0], "rates", {})}
+                if br: log.setdefault("layer_rates", []).append({"step": step, **br})
                 log["curve"].append({"step": step, "phase": corpus, "train_bpc": loss.item() / math.log(2), **ev,
                                      **({"spike_rate": sum(rates) / len(rates)} if rates else {})})
                 print(cfg["name"], step, {k: round(v, 3) for k, v in ev.items()}, f"{time.time()-t0:.0f}s", flush=True)
