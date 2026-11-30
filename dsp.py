@@ -91,8 +91,12 @@ def lif_seq(I, lam):
 
 class DendriticFFN(nn.Module):
     """H neurons x m branches x k binary synapses, then dense down-projection."""
-    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None):
+    def __init__(s, d, H, m, k, branch="square", learn_w=False, seed=0, fitness="grad", V=96, spiking=None, whiten=False):
         super().__init__()
+        s.whiten = whiten                                          # ZCA-whiten the FFN input (removes input correlations)
+        if whiten:
+            s.register_buffer("w_mu", torch.zeros(d)); s.register_buffer("w_cov", torch.eye(d))
+            s.register_buffer("w_Z", torch.eye(d)); s.w_n = 0
         s.spiking = spiking                                        # None or dict(T=..., lam=...)
         s.spike_rate = None
         s.d, s.H, s.m, s.k, s.branch, s.learn_w, s.fitness = d, H, m, k, branch, learn_w, fitness
@@ -122,6 +126,16 @@ class DendriticFFN(nn.Module):
         W = s.build_W()
         if s.training and not s.learn_w and s.fitness == "grad":
             W.requires_grad_(True); W.retain_grad(); s.W = W
+        if s.whiten:
+            if s.training:
+                with torch.no_grad():
+                    xf = x.detach().reshape(-1, s.d).float(); mu = xf.mean(0); xc = xf - mu
+                    s.w_mu.mul_(0.99).add_(mu, alpha=0.01); s.w_cov.mul_(0.99).add_(xc.t() @ xc / len(xc), alpha=0.01)
+                    s.w_n += 1
+                    if s.w_n % 25 == 1:                                 # refresh ZCA matrix C^{-1/2} (on CPU)
+                        ev, U = torch.linalg.eigh(s.w_cov.cpu().double() + 1e-3 * torch.eye(s.d, dtype=torch.float64))
+                        s.w_Z.copy_((U @ torch.diag(ev.clamp(min=1e-3) ** -0.5) @ U.t()).float().to(s.w_Z.device))
+            x = (x - s.w_mu) @ s.w_Z
         if time_major:                                              # fully spiking path: x = ternary spikes (T, ..., d)
             z = (x @ W) / math.sqrt(s.k * 0.25)                     # x_thr matched to a ~25% spike density
             b = z * z - 1.0 if s.branch == "square" else z
@@ -328,7 +342,7 @@ class LM(nn.Module):
             return DendriticFFN(d, cfg["H"], cfg["m"], cfg["k"], cfg["branch"],
                                 cfg.get("learn_w", False), seed=cfg["seed"] * 100 + l,
                                 fitness=cfg.get("fitness", "grad"), V=cfg.get("V", len(VOCAB)),
-                                spiking=cfg.get("spiking"))
+                                spiking=cfg.get("spiking"), whiten=cfg.get("whiten", False))
         fs = cfg.get("full_spike")
         s.blocks = nn.ModuleList([SpikingBlock(d, cfg["nh"], mk(l), fs["T"], fs["lam"]) if fs else
                                   Block(d, cfg["nh"], mk(l), cfg.get("attn", "mha")) for l in range(cfg["L"])])
