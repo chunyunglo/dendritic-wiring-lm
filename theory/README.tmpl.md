@@ -6,7 +6,7 @@
 
 ## Question
 
-Every neuron has a fixed budget of s = m·k = 64 synapses, split into m branches of k synapses each. Roy & Basu (2015) choose m by maximising the Poirazi–Mel capacity B_N(m), the number of Boolean functions the neuron can realise. For our sizes that rule picks **m=16** (16 branches of 4 synapses). Part I (§5.3 of the [main README](../README.md)) found the opposite on one corpus. Part III asks three things:
+Every neuron has a fixed budget of s = m·k = 64 synapses, split into m branches of k synapses each. Roy & Basu (2015) choose m by maximising the Poirazi–Mel capacity B_N(m), the number of Boolean functions the neuron can realise. For our sizes that rule picks **m=16** (16 branches of 4 synapses). Part I (§5.3 of the [Part I report](../docs/PART1.md)) found the opposite on one corpus. Part III asks three things:
 
 1. Does the reversal hold across corpora?
 2. Can a data-driven criterion, computed *before* training any dendritic model, predict the best m?
@@ -92,7 +92,7 @@ Two seeds for the new runs (three for prose m=1 and enwik8 m=1). One model size.
 
 ### 問題
 
-每個神經元有固定的突觸預算 s = m·k = 64，分成 m 條分支，每條 k 個突觸。Roy & Basu (2015) 用 Poirazi–Mel 容量 B_N(m)（神經元能實現的布林函數數量）來選 m。在我們的尺寸下，這個準則會選 **m=16**（16 條分支、每條 4 個突觸）。第一部分（[主 README](../README.zh-TW.md) §5.3）在一個語料上發現結果正好相反。第三部分要回答三件事：
+每個神經元有固定的突觸預算 s = m·k = 64，分成 m 條分支，每條 k 個突觸。Roy & Basu (2015) 用 Poirazi–Mel 容量 B_N(m)（神經元能實現的布林函數數量）來選 m。在我們的尺寸下，這個準則會選 **m=16**（16 條分支、每條 4 個突觸）。第一部分（[第一部分報告](../docs/PART1.zh-TW.md) §5.3）在一個語料上發現結果正好相反。第三部分要回答三件事：
 
 1. 這個「反轉」在不同語料上都成立嗎？
 2. 有沒有一個用資料算的準則，能在*訓練任何樹突模型之前*就預測最佳的 m？

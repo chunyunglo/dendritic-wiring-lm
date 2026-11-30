@@ -54,4 +54,4 @@ for j, (key, c, lab) in enumerate([("align", AQUA, "rewired wiring"), ("align_sh
 ax[2].set_xticks(list(x), [f"m={m}" for m in ms]); ax[2].set_ylabel("branch alignment  a − 1")
 ax[2].legend(frameon=False, fontsize=8); ax[2].grid(axis="x", visible=False)
 ax[2].set_title("(c) rewiring clusters aligned inputs; bound ∝ (k−1)", loc="left", fontsize=9, color=INK)
-fig.tight_layout(); fig.savefig("fig1.png", dpi=200); print("saved fig1.png")
+fig.tight_layout(); fig.savefig("figures/fig1.png", dpi=200); print("saved fig1.png")

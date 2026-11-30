@@ -146,7 +146,7 @@ V["mech_table_zh"] = hdr + "\n".join([row("換線", lambda m: f"e4_m{m}_rw", "al
 V["a_rw1"], V["a_fix1"] = f"{al('e4_m1_rw', 'align'):.2f}", f"{al('e4_m1_static', 'align'):.2f}"
 V["a_rw4"], V["a_sh4"] = f"{al('e4_m4_rw', 'align'):.2f}", f"{al('e4_m4_rw', 'align_shuffled'):.2f}"
 
-for tmpl, out, lang in [("docs/README.en.tmpl.md", "README.md", "en"), ("docs/README.zh.tmpl.md", "README.zh-TW.md", "zh")]:
+for tmpl, out, lang in [("docs/README.en.tmpl.md", "docs/PART1.md", "en"), ("docs/README.zh.tmpl.md", "docs/PART1.zh-TW.md", "zh")]:
     s = open(tmpl).read()
     def sub(mo):
         k = mo.group(1)

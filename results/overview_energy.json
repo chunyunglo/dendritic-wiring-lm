@@ -1,0 +1,18 @@
+{
+ "Dense ANN": {
+  "energy_rel": 1.0,
+  "bpb": 2.294907336321242
+ },
+ "ANN, rewired \u00b11 (Part I)": {
+  "energy_rel": 1.0326086956521738,
+  "bpb": 2.290549819062275
+ },
+ "Hybrid SNN": {
+  "energy_rel": 0.7632750027421592,
+  "bpb": 2.4441058508584432
+ },
+ "Full SNN (decayed attention)": {
+  "energy_rel": 0.41070237885350763,
+  "bpb": 2.773641797571074
+ }
+}

@@ -6,7 +6,7 @@
 
 ## Why
 
-Part I (the [main README](../README.md)) is an **ANN**. Its neurons output real numbers, and the rewiring fitness is the **backpropagated** gradient of a virtual weight. Roy & Basu (2015) instead used **spiking** neurons with an **unsupervised, local** STDP-based fitness. Part II closes this gap in two stages:
+Part I (the [Part I report](../docs/PART1.md)) is an **ANN**. Its neurons output real numbers, and the rewiring fitness is the **backpropagated** gradient of a virtual weight. Roy & Basu (2015) instead used **spiking** neurons with an **unsupervised, local** STDP-based fitness. Part II closes this gap in two stages:
 
 | Stage | What changes | Question |
 |---|---|---|
@@ -86,7 +86,7 @@ So the bottleneck is the spiking attention, not the spiking dendritic FFN. Witho
 
 ### 為什麼要做第二部分
 
-第一部分（[主 README](../README.zh-TW.md)）是 **ANN**：神經元輸出實數，換線的適應度用的是**反向傳播**的梯度。Roy & Basu (2015) 原本的設計則是**脈衝**神經元，搭配**非監督、局部**的 STDP 適應度。第二部分分兩個階段縮小這個差距：
+第一部分（[第一部分報告](../docs/PART1.zh-TW.md)）是 **ANN**：神經元輸出實數，換線的適應度用的是**反向傳播**的梯度。Roy & Basu (2015) 原本的設計則是**脈衝**神經元，搭配**非監督、局部**的 STDP 適應度。第二部分分兩個階段縮小這個差距：
 
 | 階段 | 改變了什麼 | 要回答的問題 |
 |---|---|---|
